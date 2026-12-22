@@ -1,0 +1,2 @@
+readings,series,buildings,first_hour,last_hour,gaps,missing_internal_hours,inserted_weather_rows
+8165504,959,549,2016-01-01,2016-12-31 23:00:00,8381,178115.0,40738

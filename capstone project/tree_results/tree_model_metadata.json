@@ -1,0 +1,127 @@
+{
+  "features": [
+    "building_id",
+    "meter",
+    "hour",
+    "day_of_week",
+    "month",
+    "day_of_year",
+    "is_weekend",
+    "is_business_hours",
+    "season",
+    "site_id",
+    "square_feet",
+    "year_built",
+    "floor_count",
+    "missing_floor_count_flag",
+    "air_temperature",
+    "cloud_coverage",
+    "dew_temperature",
+    "precip_depth_1_hr",
+    "sea_level_pressure",
+    "wind_direction",
+    "wind_speed",
+    "is_synthetic_row",
+    "air_temperature_was_missing",
+    "cloud_coverage_was_missing",
+    "dew_temperature_was_missing",
+    "precip_depth_1_hr_was_missing",
+    "sea_level_pressure_was_missing",
+    "wind_direction_was_missing",
+    "wind_speed_was_missing",
+    "relative_humidity",
+    "temp_diff_from_comfort",
+    "lag_24h",
+    "lag_72h",
+    "lag_168h",
+    "rolling_mean_24h",
+    "rolling_std_24h",
+    "rolling_mean_168h"
+  ],
+  "best_params": {
+    "XGBoost": {
+      "n_estimators": 200,
+      "max_depth": 4,
+      "learning_rate": 0.05
+    },
+    "LightGBM": {
+      "reg_alpha": 0.1,
+      "num_leaves": 63,
+      "n_estimators": 1500,
+      "min_child_samples": 100,
+      "learning_rate": 0.07
+    }
+  },
+  "training": {
+    "XGBoost": {
+      "cv_mean_RMSLE": 0.597685735349687,
+      "cv_std_RMSLE": 0.0378216432698432,
+      "search_seconds": 21.20158,
+      "fit_seconds": 71.68076
+    },
+    "LightGBM": {
+      "cv_mean_RMSLE": 0.5527330173660835,
+      "cv_std_RMSLE": 0.043428964431001416,
+      "search_seconds": 507.07737,
+      "fit_seconds": 54.79746
+    }
+  },
+  "target": "log1p(meter_reading)",
+  "inverse": "expm1(max(predicted_log, 0))",
+  "keys": [
+    "building_id",
+    "meter",
+    "timestamp"
+  ],
+  "development": [
+    "2016-01-01 00:00",
+    "2016-10-31 23:00"
+  ],
+  "development_rows": 6479422,
+  "holdout": [
+    "2016-11-01 00:00",
+    "2016-12-31 23:00"
+  ],
+  "holdout_total": 1379020,
+  "holdout_retained": 1350594,
+  "holdout_retained_percent": 97.93868109236995,
+  "folds_inclusive": [
+    {
+      "train_start": "2016-01-01 00:00:00",
+      "train_end": "2016-08-02 23:00:00",
+      "validation_start": "2016-08-03 00:00:00",
+      "validation_end": "2016-09-01 23:00:00",
+      "train_rows": 4475361,
+      "validation_rows": 665336
+    },
+    {
+      "train_start": "2016-01-01 00:00:00",
+      "train_end": "2016-09-01 23:00:00",
+      "validation_start": "2016-09-02 00:00:00",
+      "validation_end": "2016-10-01 23:00:00",
+      "train_rows": 5140697,
+      "validation_rows": 675776
+    },
+    {
+      "train_start": "2016-01-01 00:00:00",
+      "train_end": "2016-10-01 23:00:00",
+      "validation_start": "2016-10-02 00:00:00",
+      "validation_end": "2016-10-31 23:00:00",
+      "train_rows": 5816473,
+      "validation_rows": 662949
+    }
+  ],
+  "seed": 42,
+  "sample_fractions": {
+    "XGBoost": 0.05,
+    "LightGBM": 0.3
+  },
+  "scoring": "neg_mean_squared_error on log1p readings",
+  "required_history": [
+    "lag_24h",
+    "lag_168h",
+    "rolling_mean_24h",
+    "rolling_std_24h"
+  ],
+  "history_assumption": "One-hour walk-forward with fixed models and observed readings through t-1, including earlier validation or holdout hours. No target imputation. Full rolling windows per building and meter. Target-hour weather is supplied. The exogenous LSTM has no prior target inputs."
+}

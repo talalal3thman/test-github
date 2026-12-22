@@ -1,0 +1,36 @@
+,category,skew,outliers,outlier %,distribution,transform,scaler or encoder,reason
+building_id,identifier,,,,545 levels,Category codes,Embedding,High-cardinality building identifier
+meter,nominal,,,,4 levels,None,OneHotEncoder,Low-cardinality nominal features
+timestamp,temporal,,,,Not applicable,Temporal key,None,Chronological splitting and sequence generation
+meter_reading,target,45.52766459387874,423577.0,11.372672315006836,Q1 / Median / Q3 = 22.70 / 100.00 / 335.50,Log1p,None,Nonnegative and extremely right-skewed target
+hour,cyclical,,,,24 levels,Sine and cosine,None,Preserve periodic relationships
+day_of_week,cyclical,,,,7 levels,Sine and cosine,None,Preserve periodic relationships
+month,cyclical,,,,6 levels,Omit,None,Annual cycle represented by day_of_year
+day_of_year,cyclical,,,,170 levels,Sine and cosine,None,Preserve periodic relationships
+is_weekend,binary,,,,2 levels,Passthrough,None,Already represented as binary values
+is_business_hours,binary,,,,2 levels,Passthrough,None,Already represented as binary values
+season,nominal,,,,3 levels,Omit,None,Annual cycle represented by day_of_year
+site_id,nominal,,,,15 levels,None,OneHotEncoder,Low-cardinality nominal features
+primary_use,nominal,,,,1 levels,Omit,None,Constant feature: Education
+square_feet,continuous,2.308725613062383,174662.0,4.689522074814553,Q1 / Median / Q3 = 50846.00 / 91254.00 / 158000.00,Log1p,StandardScaler,Positive right-skewed distribution
+year_built,discrete,-0.4725631625213284,1758813.0,47.222592143516096,Q1 / Median / Q3 = 1966.00 / 1966.00 / 1966.00,Omit,None,Catalog data quality limitations
+floor_count,discrete,2.4562530724125353,36693.0,0.9851749864948895,Q1 / Median / Q3 = 4.00 / 5.00 / 8.00,Omit,None,Catalog data quality limitations
+missing_floor_count_flag,binary,,,,2 levels,Omit,None,Catalog data quality limitations
+air_temperature,continuous,-0.28708404302597046,33598.0,0.9020769410038781,Q1 / Median / Q3 = 6.70 / 13.90 / 20.60,None,StandardScaler,Near-symmetric numerical distributions
+cloud_coverage,ordinal candidate,0.9083802103996277,0.0,0.0,Q1 / Median / Q3 = 0.00 / 2.00 / 4.00,Omit,None,Original weather data quality limitations
+dew_temperature,continuous,-0.14420098066329956,20607.0,0.5532799429509767,Q1 / Median / Q3 = -2.20 / 3.90 / 10.60,None,StandardScaler,Near-symmetric numerical distributions
+precip_depth_1_hr,continuous,22.205263137817383,351145.0,9.427936408381653,Q1 / Median / Q3 = 0.00 / 0.00 / 0.00,Handle negative codes + Log1p,StandardScaler,Zero IQR and heavy right tail
+sea_level_pressure,continuous,-0.3310469090938568,58134.0,1.5608471006702616,Q1 / Median / Q3 = 1010.20 / 1015.10 / 1020.20,Omit,None,Original weather data quality limitations
+wind_direction,cyclical,-0.07127468287944794,0.0,0.0,Q1 / Median / Q3 = 80.00 / 170.00 / 270.00,Sine and cosine,None,Preserve periodic relationships
+wind_speed,continuous,0.8850266337394714,129268.0,3.47073284152894,Q1 / Median / Q3 = 2.10 / 3.10 / 4.60,None,RobustScaler,Positive tail and usable IQR
+is_synthetic_row,binary,,,,2 levels,Omit,None,Not selected for the initial baseline
+air_temperature_was_missing,binary,,,,2 levels,Passthrough,None,Already represented as binary values
+cloud_coverage_was_missing,binary,,,,2 levels,Omit,None,Not selected for the initial baseline
+dew_temperature_was_missing,binary,,,,2 levels,Passthrough,None,Already represented as binary values
+precip_depth_1_hr_was_missing,binary,,,,2 levels,Passthrough,None,Already represented as binary values
+sea_level_pressure_was_missing,binary,,,,2 levels,Omit,None,Not selected for the initial baseline
+wind_direction_was_missing,binary,,,,2 levels,Passthrough,None,Already represented as binary values
+wind_speed_was_missing,binary,,,,2 levels,Passthrough,None,Already represented as binary values
+precip_was_missing,binary,,,,2 levels,Omit,None,Not selected for the initial baseline
+relative_humidity,continuous,-0.413065642118454,0.0,0.0,Q1 / Median / Q3 = 42.04 / 64.55 / 81.87,Omit,None,Derived features; evaluate separately
+temp_diff_from_comfort,continuous,1.0615166425704956,62767.0,1.6852391022081796,Q1 / Median / Q3 = 4.00 / 8.40 / 14.90,Omit,None,Derived features; evaluate separately
