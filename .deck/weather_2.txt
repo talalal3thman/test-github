@@ -1,0 +1,1620 @@
+CELL 0 # Weather EDA for Sites with Education Buildings
+
+This notebook reviews weather for sites containing at least one building with `primary_use == 'Education'`. Detailed EDA uses 2016 weather. We check hourly coverage and reconstruct missing site-hours for the same sites in 2016 and 2017-2018.
+
+Weather is shared at site level: these observations are relevant to Education buildings, but are not measurements taken only at those buildings. Filter energy records separately to Education building IDs when merging. Each weather row should have a unique site-timestamp key. `site_id` is an identifier, not a numerical weather feature.
+
+## Import and Load Data
+CELL 1 import pandas as pd
+import numpy as np
+
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+CELL 2 # Update this folder when running the notebook on another computer.
+
+# if i'm using the PC
+# path = Path(r"C:\Users\PC\iCloudDrive\GA\ashare-energy-prediction-dataset")
+
+# if i'm using the laptop
+path = Path(r"C:\Users\TALAL ALOTHMAN\iCloudDrive\GA\ashare-energy-prediction-dataset")
+
+# Read the weather observations for the training and test periods.
+weather_test = pd.read_csv(path / "weather_test.csv", parse_dates=["timestamp"])
+weather_train = pd.read_csv(path / "weather_train.csv", parse_dates=["timestamp"])
+
+
+# Select sites from the metadata rather than hard-coding site numbers.
+buildings_df = pd.read_csv(path / "building_metadata.csv")
+education_buildings = buildings_df[buildings_df['primary_use'] == 'Education'].copy()
+education_sites = sorted(education_buildings['site_id'].unique())
+
+weather_train = weather_train[weather_train['site_id'].isin(education_sites)].copy()
+weather_test = weather_test[weather_test['site_id'].isin(education_sites)].copy()
+
+print('Education buildings:', len(education_buildings))
+print('Selected sites:', education_sites)
+print('Filtered train and test shapes:', weather_train.shape, weather_test.shape)
+weather_train.head()
+OUT 2 Education buildings: 549
+Selected sites: [np.int64(0), np.int64(1), np.int64(2), np.int64(3), np.int64(4), np.int64(5), np.int64(6), np.int64(7), np.int64(9), np.int64(10), np.int64(11), np.int64(12), np.int64(13), np.int64(14), np.int64(15)]
+Filtered train and test shapes: (130989, 9) (259723, 9)
+
+OUT 2    site_id           timestamp  air_temperature  cloud_coverage  \
+0        0 2016-01-01 00:00:00             25.0             6.0   
+1        0 2016-01-01 01:00:00             24.4             NaN   
+2        0 2016-01-01 02:00:00             22.8             2.0   
+3        0 2016-01-01 03:00:00             21.1             2.0   
+4        0 2016-01-01 04:00:00             20.0             2.0   
+
+   dew_temperature  precip_depth_1_hr  sea_level_pressure  wind_direction  \
+0             20.0                NaN              1019.7             0.0   
+1             21.1               -1.0              1020.2            70.0   
+2             21.1                0.0              1020.2             0.0   
+3             20.6                0.0              1020.1             0.0   
+4             20.0               -1.0              1020.0           250.0   
+
+   wind_speed  
+0         0.0  
+1         1.5  
+2         0.0  
+3         0.0  
+4         2.6  
+CELL 3 ## Basic EDA
+CELL 4 weather_train.info()
+OUT 4 <class 'pandas.DataFrame'>
+Index: 130989 entries, 0 to 139772
+Data columns (total 9 columns):
+ #   Column              Non-Null Count   Dtype         
+---  ------              --------------   -----         
+ 0   site_id             130989 non-null  int64         
+ 1   timestamp           130989 non-null  datetime64[us]
+ 2   air_temperature     130937 non-null  float64       
+ 3   cloud_coverage      65646 non-null   float64       
+ 4   dew_temperature     130879 non-null  float64       
+ 5   precip_depth_1_hr   80701 non-null   float64       
+ 6   sea_level_pressure  120456 non-null  float64       
+ 7   wind_direction      124971 non-null  float64       
+ 8   wind_speed          130685 non-null  float64       
+dtypes: datetime64[us](1), float64(7), int64(1)
+memory usage: 10.0 MB
+
+CELL 5 weather_train = weather_train.sort_values(by=['site_id', 'timestamp'], ignore_index=True)
+CELL 6 # Exclude the site identifier and timestamp from numerical summaries.
+weather_train.drop(columns=['site_id', 'timestamp']).describe()
+OUT 6        air_temperature  cloud_coverage  dew_temperature  precip_depth_1_hr  \
+count    130937.000000    65646.000000    130879.000000       80701.000000   
+mean         13.853578        2.081741         6.714945           0.939567   
+std          10.629324        2.619470         9.644202           7.819301   
+min         -28.900000        0.000000       -35.000000          -1.000000   
+25%           6.700000        0.000000         0.100000           0.000000   
+50%          14.400000        0.000000         7.400000           0.000000   
+75%          21.700000        4.000000        13.900000           0.000000   
+max          47.200000        9.000000        26.100000         343.000000   
+
+       sea_level_pressure  wind_direction     wind_speed  
+count       120456.000000   124971.000000  130685.000000  
+mean          1016.025856      182.167767       3.572990  
+std              7.808986      110.853181       2.347059  
+min            968.200000        0.000000       0.000000  
+25%           1011.400000       80.000000       2.100000  
+50%           1016.200000      190.000000       3.100000  
+75%           1020.900000      280.000000       5.000000  
+max           1045.500000      360.000000      19.000000  
+CELL 7 print("Unique sites:", weather_train['site_id'].nunique())
+OUT 7 Unique sites: 15
+
+CELL 8 print('Duplicate site-timestamp keys:', weather_train.duplicated(['site_id', 'timestamp']).sum())
+
+assert weather_train[['site_id', 'timestamp']].notna().all().all()
+assert not weather_train.duplicated(['site_id', 'timestamp']).any()
+assert set(weather_train['site_id']) == set(education_sites)
+OUT 8 Duplicate site-timestamp keys: 0
+
+CELL 9 **Findings and interpretation:** The Education metadata selects 15 sites (all except site 8). The filtered training table has 130,989 rows and nine columns, with no duplicate site-timestamp keys. Test has 259,723 rows at these same selected sites. Counts are site-level weather observations, not numbers of Education buildings or energy readings.
+CELL 10 ## Missing Values Analysis
+CELL 11 weather_train_null_summary = pd.DataFrame({
+    'Null Count': weather_train.isnull().sum(),
+    'Null Percentage (%)': weather_train.isnull().mean() * 100
+}).round(2)
+
+weather_train_null_summary    
+# Null checks cover existing rows; missing hourly rows are checked separately.
+OUT 11                     Null Count  Null Percentage (%)
+site_id                      0                 0.00
+timestamp                    0                 0.00
+air_temperature             52                 0.04
+cloud_coverage           65343                49.88
+dew_temperature            110                 0.08
+precip_depth_1_hr        50288                38.39
+sea_level_pressure       10533                 8.04
+wind_direction            6018                 4.59
+wind_speed                 304                 0.23
+CELL 12 #### Temporal Consistency Analysis
+CELL 13 #### train
+CELL 14 # Check that timestamps fall on whole hours before counting missing hours.
+assert weather_train['timestamp'].eq(weather_train['timestamp'].dt.floor('h')).all()
+
+# Define the expected time interval and annual boundaries
+expected_interval = pd.Timedelta(hours=1)
+train_start = pd.Timestamp('2016-01-01 00:00:00')
+train_end = pd.Timestamp('2016-12-31 23:00:00')
+
+assert weather_train['timestamp'].between(train_start, train_end).all()
+
+# Calculate time intervals within each site
+train_time_diff = weather_train.groupby(
+    ['site_id']
+)['timestamp'].diff()
+
+# Identify the first and last timestamps of each time series
+boundaries = weather_train.groupby(
+    ['site_id']
+)['timestamp'].agg(['min', 'max'])
+
+# Calculate gaps before the first and after the last observation
+start_gaps = boundaries['min'] - train_start
+end_gaps = train_end - boundaries['max']
+
+# Combine internal and external gaps
+# Add one hour to boundary gaps to maintain consistency with internal intervals
+train_valid_diff = pd.concat([
+    train_time_diff.dropna(),
+    start_gaps[start_gaps > pd.Timedelta(0)] + expected_interval,
+    end_gaps[end_gaps > pd.Timedelta(0)] + expected_interval
+], ignore_index=True)
+
+# Count regular and irregular intervals
+regular = (train_valid_diff == expected_interval).sum()
+irregular = (train_valid_diff != expected_interval).sum()
+
+# Display sampling frequency summary
+print(f'Expected interval: {expected_interval}')
+print(f'Regular intervals: {regular:,}')
+print(f'Irregular intervals: {irregular:,}')
+print(f'Regular percentage: {regular / len(train_valid_diff):.4%}')
+print(f'Irregular percentage: {irregular / len(train_valid_diff):.4%}')
+
+
+# Extract observations following an internal temporal gap
+gap_train = weather_train.loc[
+    train_time_diff > expected_interval,
+    ['site_id', 'timestamp']
+].copy()
+
+gap_train['time_gap'] = train_time_diff.loc[gap_train.index]
+
+# Calculate missing hourly observations within each internal gap
+gap_train['missing_observations'] = (
+    gap_train['time_gap'] / expected_interval - 1
+).astype(int)
+
+# Label internal gaps
+gap_train['gap_type'] = 'internal'
+
+# Include gaps at the beginning and end of the year
+for gaps, gap_type in [(start_gaps, 'start'), (end_gaps, 'end')]:
+
+    # Extract sites with boundary gaps
+    boundary_gaps = gaps[gaps > pd.Timedelta(0)].reset_index(name='time_gap')
+
+    # Calculate missing hourly observations within boundary gaps
+    boundary_gaps['missing_observations'] = (
+        boundary_gaps['time_gap'] / expected_interval
+    ).astype(int)
+
+    boundary_gaps['gap_type'] = gap_type
+
+    # Combine internal and external gaps
+    gap_train = pd.concat([gap_train, boundary_gaps], ignore_index=True)
+
+# Express gap duration as the actual duration of missing observations
+gap_train['time_gap'] = gap_train['missing_observations'] * expected_interval
+
+# Display the largest temporal gaps
+gap_train.sort_values('time_gap', ascending=False).head(10)
+OUT 14 Expected interval: 0 days 01:00:00
+Regular intervals: 130,592
+Irregular intervals: 389
+Regular percentage: 99.7030%
+Irregular percentage: 0.2970%
+
+OUT 14      site_id           timestamp        time_gap  missing_observations  \
+108       11 2016-01-05 21:00:00 1 days 15:00:00                    39   
+30         7 2016-01-05 21:00:00 1 days 15:00:00                    39   
+290       15 2016-06-12 11:00:00 0 days 14:00:00                    14   
+145       11 2016-03-23 10:00:00 0 days 11:00:00                    11   
+67         7 2016-03-23 10:00:00 0 days 11:00:00                    11   
+185       12 2016-03-23 09:00:00 0 days 10:00:00                    10   
+332       15 2016-08-08 11:00:00 0 days 10:00:00                    10   
+198       15 2016-01-02 12:00:00 0 days 08:00:00                     8   
+337       15 2016-08-19 11:00:00 0 days 08:00:00                     8   
+196       15 2016-01-01 12:00:00 0 days 08:00:00                     8   
+
+     gap_type  
+108  internal  
+30   internal  
+290  internal  
+145  internal  
+67   internal  
+185  internal  
+332  internal  
+198  internal  
+337  internal  
+196  internal  
+CELL 15 # Summarize temporal gaps for each site
+train_missing_summary = gap_train.groupby(
+    ['site_id']
+).agg(
+    number_of_gaps=('time_gap', 'count'),
+    total_time_gap=('time_gap', 'sum'),
+    missing_observations=('missing_observations', 'sum')
+).reset_index()
+
+# Calculate the average duration per gap
+train_missing_summary['time_gap_per_one_gap'] = (
+    train_missing_summary['total_time_gap'] /
+    train_missing_summary['number_of_gaps']
+)
+
+# Calculate the percentage of missing hourly observations throughout 2016
+train_missing_summary['missing_percentage'] = (
+    train_missing_summary['missing_observations'] / (366 * 24) * 100
+).round(2)
+
+# Sort by the number of missing observations and average gap duration
+train_missing_summary = train_missing_summary.sort_values(
+    ['missing_percentage'],
+    ascending=False
+).reset_index(drop=True)
+
+# Display total missing observations throughout the year
+print(f"Total missing hourly observations: "
+      f"{train_missing_summary['missing_observations'].sum():,}")
+
+train_missing_summary
+OUT 15 Total missing hourly observations: 771
+
+OUT 15     site_id  number_of_gaps   total_time_gap  missing_observations  \
+0        15             187 13 days 18:00:00                   330   
+1         7              74  7 days 02:00:00                   170   
+2        11              74  7 days 02:00:00                   170   
+3        12              13  1 days 05:00:00                    29   
+4         5              14  1 days 05:00:00                    29   
+5         1              10  0 days 21:00:00                    21   
+6        14               2  0 days 07:00:00                     7   
+7         9               4  0 days 04:00:00                     4   
+8         3               4  0 days 04:00:00                     4   
+9         6               2  0 days 02:00:00                     2   
+10       10               2  0 days 02:00:00                     2   
+11        2               1  0 days 01:00:00                     1   
+12        4               1  0 days 01:00:00                     1   
+13       13               1  0 days 01:00:00                     1   
+
+     time_gap_per_one_gap  missing_percentage  
+0  0 days 01:45:52.941176                3.76  
+1  0 days 02:17:50.270270                1.94  
+2  0 days 02:17:50.270270                1.94  
+3  0 days 02:13:50.769230                0.33  
+4  0 days 02:04:17.142857                0.33  
+5         0 days 02:06:00                0.24  
+6         0 days 03:30:00                0.08  
+7         0 days 01:00:00                0.05  
+8         0 days 01:00:00                0.05  
+9         0 days 01:00:00                0.02  
+10        0 days 01:00:00                0.02  
+11        0 days 01:00:00                0.01  
+12        0 days 01:00:00                0.01  
+13        0 days 01:00:00                0.01  
+CELL 16 print(train_missing_summary['site_id'].nunique(), 
+      weather_train['site_id'].nunique())
+OUT 16 14 15
+
+CELL 17 # Summarize observed coverage without creating a full hourly grid.
+coverage = weather_train.groupby(['site_id']).agg(
+    first_reading=('timestamp', 'min'),
+    last_reading=('timestamp', 'max'),
+    observed_hours=('timestamp', 'size')
+)
+coverage['expected_hours_in_span'] = (366*24)
+
+coverage['missing_hours_in_span'] = coverage['expected_hours_in_span'] - coverage['observed_hours']
+coverage['coverage_pct'] = (100 * coverage['observed_hours'] / coverage['expected_hours_in_span']).round(2)
+coverage.sort_values('missing_hours_in_span', ascending=False).head(10)
+OUT 17               first_reading        last_reading  observed_hours  \
+site_id                                                           
+15      2016-01-01 01:00:00 2016-12-31 23:00:00            8454   
+7       2016-01-01 00:00:00 2016-12-31 23:00:00            8614   
+11      2016-01-01 00:00:00 2016-12-31 23:00:00            8614   
+12      2016-01-01 00:00:00 2016-12-31 23:00:00            8755   
+5       2016-01-01 01:00:00 2016-12-31 23:00:00            8755   
+1       2016-01-01 00:00:00 2016-12-31 23:00:00            8763   
+14      2016-01-01 01:00:00 2016-12-31 23:00:00            8777   
+3       2016-01-01 00:00:00 2016-12-31 23:00:00            8780   
+9       2016-01-01 01:00:00 2016-12-31 23:00:00            8780   
+10      2016-01-01 01:00:00 2016-12-31 23:00:00            8782   
+
+         expected_hours_in_span  missing_hours_in_span  coverage_pct  
+site_id                                                               
+15                         8784                    330         96.24  
+7                          8784                    170         98.06  
+11                         8784                    170         98.06  
+12                         8784                     29         99.67  
+5                          8784                     29         99.67  
+1                          8784                     21         99.76  
+14                         8784                      7         99.92  
+3                          8784                      4         99.95  
+9                          8784                      4         99.95  
+10                         8784                      2         99.98  
+CELL 18 #### test
+CELL 19 # Each selected site must have unique, non-null hourly keys.
+assert weather_test[['site_id', 'timestamp']].notna().all().all()
+assert not weather_test.duplicated(['site_id', 'timestamp']).any()
+assert set(weather_test['site_id']) == set(education_sites)
+
+# Verify that timestamps fall on whole hours
+assert weather_test['timestamp'].eq(weather_test['timestamp'].dt.floor('h')).all()
+
+# Sort observations chronologically within each site
+weather_test = weather_test.sort_values(['site_id', 'timestamp'], ignore_index=True)
+
+# Define the expected time interval and dataset boundaries
+expected_interval = pd.Timedelta(hours=1)
+test_start = pd.Timestamp('2017-01-01 00:00:00')
+test_end = pd.Timestamp('2018-12-31 23:00:00')
+expected_hours = 730 * 24  # 17,520 hours across two non-leap years
+
+assert weather_test['timestamp'].between(test_start, test_end).all()
+
+# Calculate time intervals within each site
+test_time_diff = weather_test.groupby('site_id')['timestamp'].diff()
+
+# Identify the first and last timestamps of each time series
+boundaries = weather_test.groupby('site_id')['timestamp'].agg(['min', 'max'])
+
+# Calculate gaps before the first and after the last observation
+start_gaps = boundaries['min'] - test_start
+end_gaps = test_end - boundaries['max']
+
+# Combine internal and external gaps
+# Add one hour to boundary gaps for consistency with internal intervals
+test_valid_diff = pd.concat([
+    test_time_diff.dropna(),
+    start_gaps[start_gaps > pd.Timedelta(0)] + expected_interval,
+    end_gaps[end_gaps > pd.Timedelta(0)] + expected_interval
+], ignore_index=True)
+
+# Count regular and irregular intervals
+regular = (test_valid_diff == expected_interval).sum()
+irregular = (test_valid_diff != expected_interval).sum()
+
+# Display sampling frequency summary
+print(f'Expected interval: {expected_interval}')
+print(f'Regular intervals: {regular:,}')
+print(f'Irregular intervals: {irregular:,}')
+print(f'Regular percentage: {regular / len(test_valid_diff):.4%}')
+print(f'Irregular percentage: {irregular / len(test_valid_diff):.4%}')
+OUT 19 Expected interval: 0 days 01:00:00
+Regular intervals: 259,117
+Irregular intervals: 598
+Regular percentage: 99.7697%
+Irregular percentage: 0.2303%
+
+CELL 20 # Extract observations following an internal temporal gap
+gap_test = weather_test.loc[
+    test_time_diff > expected_interval,
+    ['site_id', 'timestamp']
+].copy()
+
+gap_test['time_gap'] = test_time_diff.loc[gap_test.index]
+
+# Calculate missing hourly observations within each internal gap
+gap_test['missing_observations'] = (
+    gap_test['time_gap'] / expected_interval - 1
+).astype(int)
+
+# Label internal gaps
+gap_test['gap_type'] = 'internal'
+
+# Include gaps at the beginning and end of the dataset
+for gaps, gap_type in [(start_gaps, 'start'), (end_gaps, 'end')]:
+
+    # Extract sites with boundary gaps
+    boundary_gaps = gaps[gaps > pd.Timedelta(0)].reset_index(name='time_gap')
+
+    # Calculate missing hourly observations within boundary gaps
+    boundary_gaps['missing_observations'] = (
+        boundary_gaps['time_gap'] / expected_interval
+    ).astype(int)
+
+    boundary_gaps['gap_type'] = gap_type
+
+    # Combine internal and external gaps
+    gap_test = pd.concat([gap_test, boundary_gaps], ignore_index=True)
+
+# Express gap duration as the actual duration of missing observations
+gap_test['time_gap'] = gap_test['missing_observations'] * expected_interval
+
+# Display the largest temporal gaps
+gap_test.sort_values('time_gap', ascending=False).head(10)
+OUT 20      site_id           timestamp        time_gap  missing_observations  \
+382       11 2017-12-18 23:00:00 8 days 10:00:00                   202   
+166        7 2017-12-18 23:00:00 8 days 10:00:00                   202   
+66         5 2018-11-22 22:00:00 6 days 05:00:00                   149   
+233        7 2018-11-22 22:00:00 6 days 05:00:00                   149   
+478       12 2018-11-22 22:00:00 6 days 05:00:00                   149   
+449       11 2018-11-22 22:00:00 6 days 05:00:00                   149   
+21         1 2018-11-22 22:00:00 6 days 05:00:00                   149   
+109        7 2017-03-21 15:00:00 3 days 17:00:00                    89   
+325       11 2017-03-21 15:00:00 3 days 17:00:00                    89   
+415       11 2018-04-30 16:00:00 2 days 00:00:00                    48   
+
+     gap_type  
+382  internal  
+166  internal  
+66   internal  
+233  internal  
+478  internal  
+449  internal  
+21   internal  
+109  internal  
+325  internal  
+415  internal  
+CELL 21 # Summarize temporal gaps for each site
+test_missing_summary = gap_test.groupby('site_id').agg(
+    number_of_gaps=('time_gap', 'count'),
+    total_time_gap=('time_gap', 'sum'),
+    missing_observations=('missing_observations', 'sum')
+).reset_index()
+
+# Calculate the average duration per gap
+test_missing_summary['time_gap_per_one_gap'] = (
+    test_missing_summary['total_time_gap'] /
+    test_missing_summary['number_of_gaps']
+)
+
+# Calculate the percentage of missing observations throughout 2017 and 2018
+test_missing_summary['missing_percentage'] = (
+    test_missing_summary['missing_observations'] / expected_hours * 100
+).round(2)
+
+# Sort by missing percentage
+test_missing_summary = test_missing_summary.sort_values(
+    'missing_percentage', ascending=False
+).reset_index(drop=True)
+
+# Display total missing observations
+print(f"Total missing hourly observations: "
+      f"{test_missing_summary['missing_observations'].sum():,}")
+
+test_missing_summary
+OUT 21 Total missing hourly observations: 3,077
+
+OUT 21     site_id  number_of_gaps   total_time_gap  missing_observations  \
+0         7             161 39 days 11:00:00                   947   
+1        11             161 39 days 11:00:00                   947   
+2        15             109 13 days 07:00:00                   319   
+3         5              40 11 days 15:00:00                   279   
+4        12              24 10 days 01:00:00                   241   
+5         1              22  9 days 17:00:00                   233   
+6        10              34  1 days 20:00:00                    44   
+7         9              23  1 days 15:00:00                    39   
+8         6              12  0 days 16:00:00                    16   
+9         3               3  0 days 03:00:00                     3   
+10        4               4  0 days 04:00:00                     4   
+11       14               4  0 days 04:00:00                     4   
+12       13               1  0 days 01:00:00                     1   
+
+     time_gap_per_one_gap  missing_percentage  
+0  0 days 05:52:55.155279                5.41  
+1  0 days 05:52:55.155279                5.41  
+2  0 days 02:55:35.779816                1.82  
+3         0 days 06:58:30                1.59  
+4         0 days 10:02:30                1.38  
+5  0 days 10:35:27.272727                1.33  
+6  0 days 01:17:38.823529                0.25  
+7  0 days 01:41:44.347826                0.22  
+8         0 days 01:20:00                0.09  
+9         0 days 01:00:00                0.02  
+10        0 days 01:00:00                0.02  
+11        0 days 01:00:00                0.02  
+12        0 days 01:00:00                0.01  
+CELL 22 # Summarize observed coverage without creating a full hourly grid
+coverage_test = weather_test.groupby('site_id').agg(
+    first_reading=('timestamp', 'min'),
+    last_reading=('timestamp', 'max'),
+    observed_hours=('timestamp', 'nunique')
+)
+
+# Define expected observations throughout 2017 and 2018
+coverage_test['expected_hours_in_span'] = expected_hours
+
+# Calculate missing hourly observations
+coverage_test['missing_hours_in_span'] = (
+    coverage_test['expected_hours_in_span'] - coverage_test['observed_hours']
+)
+
+# Calculate coverage and missing percentages
+coverage_test['coverage_pct'] = (
+    100 * coverage_test['observed_hours'] / expected_hours
+).round(2)
+
+coverage_test['missing_pct'] = (
+    100 * coverage_test['missing_hours_in_span'] / expected_hours
+).round(2)
+
+# Sort by the number of missing observations
+coverage_test.sort_values('missing_hours_in_span', ascending=False)
+OUT 22               first_reading        last_reading  observed_hours  \
+site_id                                                           
+7       2017-01-01 00:00:00 2018-12-31 23:00:00           16573   
+11      2017-01-01 00:00:00 2018-12-31 23:00:00           16573   
+15      2017-01-01 01:00:00 2018-12-31 23:00:00           17201   
+5       2017-01-01 01:00:00 2018-12-31 23:00:00           17241   
+12      2017-01-01 00:00:00 2018-12-31 23:00:00           17279   
+1       2017-01-01 00:00:00 2018-12-31 23:00:00           17287   
+10      2017-01-01 01:00:00 2018-12-31 23:00:00           17476   
+9       2017-01-01 01:00:00 2018-12-31 23:00:00           17481   
+6       2017-01-01 01:00:00 2018-12-31 23:00:00           17504   
+14      2017-01-01 01:00:00 2018-12-31 23:00:00           17516   
+4       2017-01-01 01:00:00 2018-12-31 23:00:00           17516   
+3       2017-01-01 00:00:00 2018-12-31 23:00:00           17517   
+13      2017-01-01 00:00:00 2018-12-31 23:00:00           17519   
+0       2017-01-01 00:00:00 2018-12-31 23:00:00           17520   
+2       2017-01-01 00:00:00 2018-12-31 23:00:00           17520   
+
+         expected_hours_in_span  missing_hours_in_span  coverage_pct  \
+site_id                                                                
+7                         17520                    947         94.59   
+11                        17520                    947         94.59   
+15                        17520                    319         98.18   
+5                         17520                    279         98.41   
+12                        17520                    241         98.62   
+1                         17520                    233         98.67   
+10                        17520                     44         99.75   
+9                         17520                     39         99.78   
+6                         17520                     16         99.91   
+14                        17520                      4         99.98   
+4                         17520                      4         99.98   
+3                         17520                      3         99.98   
+13                        17520                      1         99.99   
+0                         17520                      0        100.00   
+2                         17520                      0        100.00   
+
+         missing_pct  
+site_id               
+7               5.41  
+11              5.41  
+15              1.82  
+5               1.59  
+12              1.38  
+1               1.33  
+10              0.25  
+9               0.22  
+6               0.09  
+14              0.02  
+4               0.02  
+3               0.02  
+13              0.01  
+0               0.00  
+2               0.00  
+CELL 23 # Verify that both methods produce the same total missing observations
+assert (
+    test_missing_summary['missing_observations'].sum() ==
+    coverage_test['missing_hours_in_span'].sum()
+), 'Missing observation calculations are inconsistent.'
+
+# Check whether the testing weather dataset contains temporal gaps
+print(f'Temporal gaps detected: {len(gap_test):,}')
+print(f'Total missing observations: {coverage_test["missing_hours_in_span"].sum():,}')
+OUT 23 Temporal gaps detected: 598
+Total missing observations: 3,077
+
+CELL 24 ## comp. missing analysis
+CELL 25 # Select weather features
+weather_cols = weather_train.columns.drop(['site_id', 'timestamp'])
+
+# Calculate missing value percentages for each feature per site
+site_missing_pct = (
+    weather_train.groupby('site_id')[weather_cols]
+    .agg(lambda x: x.isna().mean() * 100)
+)
+    
+    
+plt.figure(figsize=(11, 6))
+sns.heatmap(site_missing_pct, annot=True, fmt='.1f', cmap='YlOrRd', vmin=0, vmax=100,
+            cbar_kws={'label': 'Missing values (%)'})
+plt.title('Missing weather values by site: existing training rows')
+plt.xlabel('Weather variable')
+plt.ylabel('Site ID')
+plt.xticks(rotation=35, ha='right')
+plt.tight_layout()
+plt.show()
+OUT 25 <Figure size 1100x600 with 2 Axes>
+CELL 26 import missingno as msno
+
+# Select weather features
+weather_cols = weather_train.columns.drop(['site_id', 'timestamp'])
+
+# Plot temporal missingness patterns for each site
+for site in sorted(weather_train['site_id'].unique()):
+
+    # Extract and sort observations chronologically
+    site_data = (
+        weather_train[weather_train['site_id'] == site]
+        .set_index('timestamp')
+        .sort_index()
+    )
+
+    # Visualize missing values
+    msno.matrix(site_data[weather_cols], figsize=(12, 6))
+
+    plt.title(f'Missing Values Across Time - Site {site}')
+    plt.show()
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+OUT 26 <Figure size 1200x600 with 2 Axes>
+CELL 27 ## Univariate Analysis
+CELL 28 # Inspect suspicious values without deleting plausible weather extremes.
+quality_checks = {}
+for name, data in [('train', weather_train), ('test', weather_test)]:
+    quality_checks[name] = {
+        'negative_precipitation': (data['precip_depth_1_hr'] < 0).sum(),
+        'negative_wind_speed': (data['wind_speed'] < 0).sum(),
+        'direction_outside_0_360': ((data['wind_direction'] < 0) | (data['wind_direction'] > 360)).sum(),
+        'dew_above_air_temperature': (data['dew_temperature'] > data['air_temperature']).sum(),
+        'cloud_code_9': data['cloud_coverage'].eq(9).sum()
+    }
+pd.DataFrame(quality_checks)
+OUT 28                            train   test
+negative_precipitation      5354  11225
+negative_wind_speed            0      0
+direction_outside_0_360        0      0
+dew_above_air_temperature      0      1
+cloud_code_9                 502   1122
+CELL 29 **Findings and interpretation:** In the selected sites, there are 5,354 negative precipitation entries in train and 11,225 in test, plus 502 and 1,122 occurrences of cloud code 9, respectively. Their meanings need confirmation before deciding how to clean them. Negative precipitation is excluded from the histogram below but remains unchanged in the processed weather tables.
+
+Neither period has negative wind speed or wind direction outside 0-360 degrees. One test row has dew temperature above air temperature, compared with none in train. These are targeted checks, not proof that all measurements are valid. Negative temperatures and distribution extremes should be inspected in context rather than automatically removed.
+CELL 30 # Plot raw observed distributions. Exclude negative precipitation codes only.
+weather_columns = weather_train[['air_temperature', 'cloud_coverage',
+       'dew_temperature', 'precip_depth_1_hr', 'sea_level_pressure',
+       'wind_direction', 'wind_speed']]
+
+fig, axes = plt.subplots(2, 4, figsize=(16, 8))
+for column, ax in zip(weather_columns, axes.flat):
+    values = weather_train[column].dropna()
+    if column == 'precip_depth_1_hr':
+        values = values[values >= 0]
+    sns.histplot(values, bins=40, ax=ax)
+    ax.set_title(column.replace('_', ' ').title())
+    ax.set_xlabel(column)
+    ax.set_ylabel('Observed rows')
+axes.flat[-1].set_visible(False)
+fig.suptitle('Training weather distributions before imputation')
+plt.tight_layout()
+plt.show()
+OUT 30 <Figure size 1600x800 with 8 Axes>
+CELL 31 **Findings and interpretation:** Observed air temperature ranges from -28.9 to 47.2, with a median of 14.4 on the source temperature scale. Median wind speed is 3.1 and the maximum is 19.0. These pooled distributions combine 15 sites and different seasons; they should not be treated as one site's typical climate.
+
+Nonnegative precipitation has a median of zero and a long right tail. Large values should be checked in context. Cloud coverage is a discrete code and wind direction is circular; neither should be interpreted like an ordinary continuous, symmetric measurement. Site and season differences may matter for Education energy demand, but weather-only EDA cannot demonstrate that relationship.
+CELL 32 weather_cols
+OUT 32 Index(['air_temperature', 'cloud_coverage', 'dew_temperature',
+       'precip_depth_1_hr', 'sea_level_pressure', 'wind_direction',
+       'wind_speed'],
+      dtype='str')
+CELL 33 # Calculate correlation matrix
+site_corr = weather_train[weather_cols].corr()
+
+# Plot correlation matrix
+plt.figure(figsize=(9, 7))
+
+sns.heatmap(
+    site_corr,
+    annot=True,
+    fmt='.2f',
+    cmap='coolwarm',
+    vmin=-1,
+    vmax=1,
+    center=0
+)
+
+plt.title(f'Weather Feature Correlation')
+plt.tight_layout()
+plt.show()
+OUT 33 <Figure size 900x700 with 2 Axes>
+CELL 34 # # Calculate and plot correlations independently for each site
+# for site, site_data in weather_train.groupby('site_id'):
+
+#     # Calculate correlation matrix
+#     site_corr = site_data[weather_cols].corr()
+
+#     # Plot correlation matrix
+#     plt.figure(figsize=(9, 7))
+
+#     sns.heatmap(
+#         site_corr,
+#         annot=True,
+#         fmt='.2f',
+#         cmap='coolwarm',
+#         vmin=-1,
+#         vmax=1,
+#         center=0
+#     )
+
+#     plt.title(f'Weather Feature Correlation - Site {site}')
+#     plt.tight_layout()
+#     plt.show()
+CELL 35 ## TimeSeries 
+CELL 36 
+plt.figure(figsize=(18, 6))
+
+sns.lineplot(
+    data=weather_train,
+    x='timestamp',
+    y='air_temperature',
+    hue=weather_train['site_id'].astype(str),
+    palette='tab10',
+    linewidth=0.8,
+    alpha=0.7
+)
+
+# Customize plot appearance
+plt.title('Hourly Air Temperature by Site', fontsize=16)
+plt.xlabel('Month', fontsize=12)
+plt.ylabel('Air Temperature (°C)', fontsize=12)
+plt.xticks(fontsize=11)
+plt.yticks(fontsize=11)
+plt.legend(title='Site ID', bbox_to_anchor=(1.02, 1), loc='upper left')
+plt.grid(alpha=0.2)
+
+plt.tight_layout()
+plt.show()
+OUT 36 <Figure size 1800x600 with 1 Axes>
+CELL 37 # Calculate monthly mean air temperature per site
+monthly_temperature = (
+    weather_train.set_index('timestamp')
+    .groupby('site_id')['air_temperature']
+    .resample('MS')
+    .mean()
+    .reset_index()
+)
+
+# Plot monthly mean air temperature per site
+plt.figure(figsize=(18, 6))
+
+sns.lineplot(
+    data=monthly_temperature,
+    x='timestamp',
+    y='air_temperature',
+    hue=monthly_temperature['site_id'].astype(str),
+    palette='tab10',
+    marker='o',
+    linewidth=1.5
+)
+
+plt.title('Monthly Mean Air Temperature by Site', fontsize=16)
+plt.xlabel('Month', fontsize=12)
+plt.ylabel('Mean Air Temperature (°C)', fontsize=12)
+plt.xticks(fontsize=11)
+plt.yticks(fontsize=11)
+plt.legend(title='Site ID', bbox_to_anchor=(1.02, 1), loc='upper left')
+plt.grid(alpha=0.2)
+
+plt.tight_layout()
+plt.show()
+OUT 37 <Figure size 1800x600 with 1 Axes>
+CELL 38 ### How much of the air temperature–dew point correlation comes from timing?
+
+We compare Pearson correlations within each site using training hours when both readings are available. **Raw** uses the original readings. **Detrended** subtracts a separate fitted straight line from each series. **Adjusted** also subtracts the average detrended value for each month and hour combination, such as January at 08:00. This allows the daily pattern to change by month.
+
+For lag calculations, missing hours stay empty on a regular hourly grid. Each correlation uses only valid pairs at that lag. A positive lag means dew point was measured earlier than air temperature. The peak is the largest absolute correlation within ±24 hours, reported with its sign.
+CELL 39 def temperature_diagnostics(site):
+    hourly = (site.set_index('timestamp')[['air_temperature', 'dew_temperature']]
+              .sort_index().asfreq('h'))
+    paired = hourly.dropna()
+    days = (paired.index - hourly.index[0]).total_seconds() / 86400
+    fit = np.polyfit(days, paired.to_numpy(), 1)
+    detrended = paired - (np.outer(days, fit[0]) + fit[1])
+
+    # Compare observations with the same month and clock hour.
+    typical = detrended.groupby([paired.index.month, paired.index.hour]).transform('mean')
+    adjusted = (detrended - typical).reindex(hourly.index)
+    air, dew = adjusted['air_temperature'], adjusted['dew_temperature']
+    profile = pd.Series({h: air.corr(dew.shift(h)) for h in range(-24, 25)})
+    summary = {
+        'Pairs': len(paired),
+        'Air °C/30d': fit[0, 0] * 30,
+        'Dew °C/30d': fit[0, 1] * 30,
+        'Raw r': paired.corr().iloc[0, 1],
+        'Detrended r': detrended.corr().iloc[0, 1],
+        'Adjusted r': profile[0],
+        'Air ACF 1h': air.autocorr(1),
+        'Air ACF 24h': air.autocorr(24),
+        'Peak lag (h)': profile.abs().idxmax(),
+        'Peak r': profile.loc[profile.abs().idxmax()]
+    }
+    return summary, profile
+
+ts_results = {sid: temperature_diagnostics(group)
+              for sid, group in weather_train.groupby('site_id')}
+ts_summary = pd.DataFrame.from_dict({sid: v[0] for sid, v in ts_results.items()}, orient='index')
+ts_summary.index.name = 'Site'
+ts_lags = pd.DataFrame({sid: v[1] for sid, v in ts_results.items()})
+ts_summary.round(3)
+OUT 39       Pairs  Air °C/30d  Dew °C/30d  Raw r  Detrended r  Adjusted r  \
+Site                                                                  
+0      8781       0.486       0.635  0.728        0.700       0.748   
+1      8762       0.373       0.410  0.816        0.806       0.692   
+2      8782       0.406       0.865  0.364        0.333      -0.035   
+3      8774       0.758       0.851  0.892        0.883       0.719   
+4      8781       0.100       0.164  0.578        0.573       0.468   
+5      8753       0.335       0.440  0.897        0.892       0.778   
+6      8772       0.702       0.875  0.868        0.859       0.676   
+7      8591       0.918       1.049  0.914        0.909       0.810   
+9      8773       0.486       0.646  0.794        0.783       0.670   
+10     8755       0.518       0.223  0.624        0.615       0.328   
+11     8591       0.918       1.049  0.914        0.909       0.810   
+12     8755       0.368       0.389  0.904        0.898       0.827   
+13     8782       0.776       0.853  0.935        0.932       0.834   
+14     8776       0.702       0.832  0.889        0.882       0.750   
+15     8451       0.702       0.870  0.912        0.909       0.811   
+
+      Air ACF 1h  Air ACF 24h  Peak lag (h)  Peak r  
+Site                                                 
+0          0.947        0.475             1   0.749  
+1          0.972        0.515             2   0.698  
+2          0.959        0.617           -24   0.114  
+3          0.980        0.529             2   0.729  
+4          0.934        0.480             0   0.468  
+5          0.954        0.498             0   0.778  
+6          0.977        0.505             3   0.688  
+7          0.986        0.563             0   0.810  
+9          0.974        0.534             2   0.675  
+10         0.968        0.533            -8   0.386  
+11         0.986        0.563             0   0.810  
+12         0.961        0.391             0   0.827  
+13         0.990        0.634             0   0.834  
+14         0.982        0.512             2   0.756  
+15         0.978        0.481            -2   0.813  
+CELL 40 fig_ts, ax_ts = plt.subplots(figsize=(11, 4))
+ts_lags.plot(ax=ax_ts, color='steelblue', alpha=0.35, legend=False)
+ax_ts.plot(ts_lags.index, ts_lags.median(axis=1), color='navy', lw=2.5, label='Median across sites')
+ax_ts.axvline(0, color='gray', ls='--')
+ax_ts.axhline(0, color='gray', lw=0.7)
+ax_ts.set(title='Adjusted air temperature and dew point correlations by site',
+          xlabel='Lag in hours (positive = dew point earlier)', ylabel='Pearson correlation',
+          xticks=range(-24, 25, 4))
+ax_ts.legend()
+fig_ts.tight_layout()
+plt.show()
+OUT 40 <Figure size 1100x400 with 1 Axes>
+CELL 41 #### Findings and interpretation
+
+- **Trend.** Both fitted slopes are positive at every site. Removing these slopes barely changes the median site correlation (0.889 to 0.882). A shared linear trend explains little of the association. The slopes describe 2016 only and may reflect part of the annual cycle.
+- **Seasonality.** Removing typical month and hour patterns lowers the median correlation to 0.748. Site 2 falls from 0.333 after detrending to −0.035 after adjustment, so its same-hour relationship largely disappears. At site 13 the adjusted correlation remains strong at 0.834.
+- **Autocorrelation.** Adjusted air temperature has a median autocorrelation of 0.974 after one hour and 0.515 after 24 hours. Unusually warm or cool conditions often persist into the next day. Treating hourly observations as independent would overstate the amount of independent evidence.
+- **Lagged correlation.** At 13 of 15 sites the peak falls within three hours of zero. At site 3, using dew point from two hours earlier raises the correlation only from 0.719 to 0.729. Persistence can produce similar correlations across neighboring lags, so this small gain gives little evidence of a precise lead time. Site 2 peaks at the search boundary (−24 hours) with a weak correlation of 0.114. These comparisons do not establish causation.
+CELL 42 ## Filling the Gaps
+CELL 43 Weather and energy gaps can occur at different hours. We build each site's weather calendar independently of energy records. A value of 1 in `is_synthetic_row` marks an inserted hour. A value of 0 marks an original row, even when all measurements are missing. The measurement flags record missing values before imputation.
+
+When merging, keep the original energy rows and join weather by site and timestamp. Never create or impute `meter_reading`.
+CELL 44 ### train gaps fill
+CELL 45 # Inspect the size of missing-row gaps, including annual boundaries.
+gap_length_summary = gap_train['missing_observations'].value_counts().sort_index()
+print('Gap events by number of missing hours:')
+print(gap_length_summary)
+print('Gaps of 1-3 hours:', gap_train['missing_observations'].le(3).sum())
+print('Largest missing-row gap:', gap_train['missing_observations'].max(), 'hours')
+gap_length_summary.plot.bar(figsize=(10, 4))
+plt.title('Absent weather rows: gap lengths at Education sites')
+plt.xlabel('Consecutive missing hours')
+plt.ylabel('Gap events')
+plt.tight_layout()
+plt.show()
+OUT 45 Gap events by number of missing hours:
+missing_observations
+1     293
+2      43
+3       8
+4       9
+5       7
+6       4
+7       5
+8      13
+10      2
+11      2
+14      1
+39      2
+Name: count, dtype: int64
+Gaps of 1-3 hours: 344
+Largest missing-row gap: 39 hours
+
+OUT 45 <Figure size 1000x400 with 1 Axes>
+CELL 46 **Interpretation:** 344 of 389 absent-row gaps (88.43%) last at most three hours. However, those short gaps account for only 403 of the 771 missing hours (52.27%); the remaining hours occur in longer gaps, including two 39-hour gaps. The three-hour grouping describes gap lengths only. Temperature interpolation has no length limit. Existing rows can also have much longer runs of missing individual measurements, including an entire year.
+CELL 47 # Build the expected 2016 hourly grid for Education sites only.
+full_hours = pd.date_range(train_start, train_end, freq='h')
+full_index = pd.MultiIndex.from_product(
+    [education_sites, full_hours], names=['site_id', 'timestamp']
+)
+weather_train_grid = weather_train.set_index(['site_id', 'timestamp']).reindex(full_index)
+original_index = weather_train.set_index(['site_id', 'timestamp']).index
+weather_train_grid['is_synthetic_row'] = (~full_index.isin(original_index)).astype(int)
+weather_train_grid = weather_train_grid.reset_index()
+
+# Flag missing measurements before any filling, including inserted rows.
+for column in weather_cols:
+    weather_train_grid[column + '_was_missing'] = weather_train_grid[column].isna().astype(int)
+print('Full grid rows:', len(weather_train_grid))
+print('Inserted rows:', weather_train_grid['is_synthetic_row'].sum())
+weather_train_grid.head()
+OUT 47 Full grid rows: 131760
+Inserted rows: 771
+
+OUT 47    site_id           timestamp  air_temperature  cloud_coverage  \
+0        0 2016-01-01 00:00:00             25.0             6.0   
+1        0 2016-01-01 01:00:00             24.4             NaN   
+2        0 2016-01-01 02:00:00             22.8             2.0   
+3        0 2016-01-01 03:00:00             21.1             2.0   
+4        0 2016-01-01 04:00:00             20.0             2.0   
+
+   dew_temperature  precip_depth_1_hr  sea_level_pressure  wind_direction  \
+0             20.0                NaN              1019.7             0.0   
+1             21.1               -1.0              1020.2            70.0   
+2             21.1                0.0              1020.2             0.0   
+3             20.6                0.0              1020.1             0.0   
+4             20.0               -1.0              1020.0           250.0   
+
+   wind_speed  is_synthetic_row  air_temperature_was_missing  \
+0         0.0                 0                            0   
+1         1.5                 0                            0   
+2         0.0                 0                            0   
+3         0.0                 0                            0   
+4         2.6                 0                            0   
+
+   cloud_coverage_was_missing  dew_temperature_was_missing  \
+0                           0                            0   
+1                           1                            0   
+2                           0                            0   
+3                           0                            0   
+4                           0                            0   
+
+   precip_depth_1_hr_was_missing  sea_level_pressure_was_missing  \
+0                              1                               0   
+1                              0                               0   
+2                              0                               0   
+3                              0                               0   
+4                              0                               0   
+
+   wind_direction_was_missing  wind_speed_was_missing  
+0                           0                       0  
+1                           0                       0  
+2                           0                       0  
+3                           0                       0  
+4                           0                       0  
+CELL 48 # Count measurement gaps on the grid: these differ from absent-row gaps.
+measurement_gaps = []
+for site, site_data in weather_train_grid.groupby('site_id'):
+    for column in weather_cols:
+        missing = site_data[column].isna()
+        run_id = missing.ne(missing.shift()).cumsum()
+        run_lengths = missing.groupby(run_id).sum()
+        measurement_gaps.append({
+            'site_id': site,
+            'variable': column,
+            'missing_hours': int(missing.sum()),
+            'longest_null_run_hours': int(run_lengths.max())
+        })
+measurement_gap_summary = pd.DataFrame(measurement_gaps)
+measurement_gap_summary.pivot(
+    index='site_id', columns='variable', values='longest_null_run_hours'
+)
+OUT 48 variable  air_temperature  cloud_coverage  dew_temperature  precip_depth_1_hr  \
+site_id                                                                         
+0                       3              11                3                  1   
+1                       5             230                5               8784   
+2                       1              12                1                 39   
+3                       2              17                2                 14   
+4                       1             213                1                466   
+5                       8             122                8               8784   
+6                       4             123                4                  1   
+7                      39            8784               39                378   
+9                       1              83                2                  3   
+10                     11              66               14                 13   
+11                     39            8784               39                378   
+12                     10              15               10               8784   
+13                      1              23                1                 10   
+14                      7             117                7                 16   
+15                     14             100               14                197   
+
+variable  sea_level_pressure  wind_direction  wind_speed  
+site_id                                                   
+0                         19               3           0  
+1                          5               5           5  
+2                         17               5           1  
+3                          3               3           2  
+4                          3               2           1  
+5                       8784               9           8  
+6                          4               5           2  
+7                         39              39          39  
+9                          4              12           2  
+10                        11              12          12  
+11                        39              39          39  
+12                        15              10          10  
+13                         2               3           1  
+14                         7               7           7  
+15                       188              14          14  
+CELL 49 ### Test grid (2017-2018)
+CELL 50 # Build the expected 2017-2018 hourly grid for Education sites only.
+full_hours = pd.date_range(test_start, test_end, freq='h')
+full_index = pd.MultiIndex.from_product(
+    [education_sites, full_hours], names=['site_id', 'timestamp']
+)
+weather_test_grid = weather_test.set_index(['site_id', 'timestamp']).reindex(full_index)
+original_index = weather_test.set_index(['site_id', 'timestamp']).index
+weather_test_grid['is_synthetic_row'] = (~full_index.isin(original_index)).astype(int)
+weather_test_grid = weather_test_grid.reset_index()
+
+# Flag missing measurements before any filling, including inserted rows.
+for column in weather_cols:
+    weather_test_grid[column + '_was_missing'] = weather_test_grid[column].isna().astype(int)
+print('Full grid rows:', len(weather_test_grid))
+print('Inserted rows:', weather_test_grid['is_synthetic_row'].sum())
+weather_test_grid.head()
+OUT 50 Full grid rows: 262800
+Inserted rows: 3077
+
+OUT 50    site_id           timestamp  air_temperature  cloud_coverage  \
+0        0 2017-01-01 00:00:00             17.8             4.0   
+1        0 2017-01-01 01:00:00             17.8             2.0   
+2        0 2017-01-01 02:00:00             16.1             0.0   
+3        0 2017-01-01 03:00:00             17.2             0.0   
+4        0 2017-01-01 04:00:00             16.7             2.0   
+
+   dew_temperature  precip_depth_1_hr  sea_level_pressure  wind_direction  \
+0             11.7                NaN              1021.4           100.0   
+1             12.8                0.0              1022.0           130.0   
+2             12.8                0.0              1021.9           140.0   
+3             13.3                0.0              1022.2           140.0   
+4             13.3                0.0              1022.3           130.0   
+
+   wind_speed  is_synthetic_row  air_temperature_was_missing  \
+0         3.6                 0                            0   
+1         3.1                 0                            0   
+2         3.1                 0                            0   
+3         3.1                 0                            0   
+4         2.6                 0                            0   
+
+   cloud_coverage_was_missing  dew_temperature_was_missing  \
+0                           0                            0   
+1                           0                            0   
+2                           0                            0   
+3                           0                            0   
+4                           0                            0   
+
+   precip_depth_1_hr_was_missing  sea_level_pressure_was_missing  \
+0                              1                               0   
+1                              0                               0   
+2                              0                               0   
+3                              0                               0   
+4                              0                               0   
+
+   wind_direction_was_missing  wind_speed_was_missing  
+0                           0                       0  
+1                           0                       0  
+2                           0                       0  
+3                           0                       0  
+4                           0                       0  
+CELL 51 ### Verify hourly coverage and missing measurements
+CELL 52 # Compare each site's inserted hours with both earlier gap calculations.
+for name, grid, hours, counts, gaps in [
+    ('2016', weather_train_grid, 8784, coverage, train_missing_summary),
+    ('2017-2018', weather_test_grid, 17520, coverage_test, test_missing_summary)
+]:
+    by_site = grid.groupby('site_id')
+    assert by_site.size().eq(hours).all()
+    assert not grid.duplicated(['site_id', 'timestamp']).any()
+    assert by_site['timestamp'].diff().dropna().eq(expected_interval).all()
+
+    inserted = by_site['is_synthetic_row'].sum()
+    missing = gaps.set_index('site_id')['missing_observations']
+    assert inserted.eq(counts['missing_hours_in_span']).all()
+    assert inserted.eq(missing.reindex(inserted.index, fill_value=0)).all()
+    print(f'{name}: {len(grid):,} rows, {inserted.sum():,} inserted')
+
+# Separate missing measurements on original rows from empty inserted hours.
+before_imputation = pd.DataFrame({
+    '2016 original': weather_train[weather_cols].isna().sum(),
+    '2016 inserted': weather_train_grid.loc[weather_train_grid['is_synthetic_row'] == 1, weather_cols].isna().sum(),
+    '2017-2018 original': weather_test[weather_cols].isna().sum(),
+    '2017-2018 inserted': weather_test_grid.loc[weather_test_grid['is_synthetic_row'] == 1, weather_cols].isna().sum()
+})
+before_imputation
+OUT 52 2016: 131,760 rows, 771 inserted
+2017-2018: 262,800 rows, 3,077 inserted
+
+OUT 52                     2016 original  2016 inserted  2017-2018 original  \
+air_temperature                52            771                 104   
+cloud_coverage              65343            771              132905   
+dew_temperature               110            771                 327   
+precip_depth_1_hr           50288            771               95558   
+sea_level_pressure          10533            771               20956   
+wind_direction               6018            771               11893   
+wind_speed                    304            771                 458   
+
+                    2017-2018 inserted  
+air_temperature                   3077  
+cloud_coverage                    3077  
+dew_temperature                   3077  
+precip_depth_1_hr                 3077  
+sea_level_pressure                3077  
+wind_direction                    3077  
+wind_speed                        3077  
+CELL 53 ## Handling Missing Values
+CELL 54 # Define preprocessing function
+def preprocess_weather(df):
+    df = df.copy()
+
+    # Interpolate air_temperature per site
+    df["air_temperature"] = df.groupby("site_id")["air_temperature"].transform(
+        lambda x: x.interpolate(method="linear", limit_direction="both")
+    )
+
+    # Interpolate dew_temperature per site
+    df["dew_temperature"] = df.groupby("site_id")["dew_temperature"].transform(
+        lambda x: x.interpolate(method="linear", limit_direction="both")
+    )
+
+    # Forward fill + backward fill cloud_coverage per site, then fall back to medians
+    df["cloud_coverage"] = df.groupby("site_id")["cloud_coverage"].transform(
+        lambda x: x.ffill().bfill()
+    )
+    df["cloud_coverage"] = df.groupby("site_id")["cloud_coverage"].transform(
+        lambda x: x.fillna(x.median())
+    )
+    df["cloud_coverage"] = df["cloud_coverage"].fillna(df["cloud_coverage"].median())
+
+    # Create precipitation missing flag
+    df["precip_was_missing"] = df["precip_depth_1_hr"].isna().astype(int)
+
+    # Fill precipitation with 0
+    df["precip_depth_1_hr"] = df["precip_depth_1_hr"].fillna(0)
+
+    # Fill sea_level_pressure using 24-hour rolling median per site
+    sea_level_rolling = df.groupby("site_id")["sea_level_pressure"].transform(
+        lambda x: x.rolling(window=24, min_periods=1).median()
+    )
+    df["sea_level_pressure"] = df["sea_level_pressure"].fillna(sea_level_rolling)
+
+    # Fallback: fill any remaining pressure values with site median
+    df["sea_level_pressure"] = df.groupby("site_id")["sea_level_pressure"].transform(
+        lambda x: x.fillna(x.median())
+    )
+
+    # Fill wind_direction using 24-hour rolling median per site
+    wind_direction_rolling = df.groupby("site_id")["wind_direction"].transform(
+        lambda x: x.rolling(window=24, min_periods=1).median()
+    )
+    df["wind_direction"] = df["wind_direction"].fillna(wind_direction_rolling)
+
+    # Fallback: fill any remaining wind_direction values with site median
+    df["wind_direction"] = df.groupby("site_id")["wind_direction"].transform(
+        lambda x: x.fillna(x.median())
+    )
+
+    return df
+CELL 55 Apply the same imputation function separately to the complete 2016 training grid and the complete 2017-2018 test grid.
+CELL 56 # Impute each complete hourly grid independently.
+weather_train_processed = preprocess_weather(weather_train_grid)
+weather_test_processed = preprocess_weather(weather_test_grid)
+CELL 57 # Confirm that filling preserved every site-hour and its origin.
+for grid, processed in [(weather_train_grid, weather_train_processed),
+                        (weather_test_grid, weather_test_processed)]:
+    keys = ['site_id', 'timestamp', 'is_synthetic_row']
+    assert processed[keys].equals(grid[keys])
+
+# Count remaining missing measurements in each period.
+remaining_missing = pd.DataFrame({
+    'Train': weather_train_processed[weather_cols].isna().sum(),
+    'Test': weather_test_processed[weather_cols].isna().sum()
+})
+remaining_missing
+OUT 57                     Train   Test
+air_temperature         0      0
+cloud_coverage          0      0
+dew_temperature         0      0
+precip_depth_1_hr       0      0
+sea_level_pressure   8784  17520
+wind_direction          0      0
+wind_speed           1075   3535
+CELL 58 **Findings.** Across 15 sites, reconstruction added 771 hours in 2016 and 3,077 in 2017-2018. Every site now has 8,784 and 17,520 unique hourly rows, respectively.
+
+Site 5 has no pressure readings in either dataset, so its rolling and site medians are unavailable. The function leaves wind speed unchanged, including on inserted rows. All other weather measurements are complete after imputation.
+CELL 59 ### Remaining gaps after the original imputation
+
+The pressure fallback needs at least one reading at the site. Wind speed has no filling step. We check both features by site and count consecutive missing hours separately for each period.
+CELL 60 gap_details = []
+for period, grid, data in [('Train', weather_train_grid, weather_train_processed),
+                           ('Test', weather_test_grid, weather_test_processed)]:
+    for site, rows in data.groupby('site_id'):
+        # Each change between observed and missing starts a new run.
+        missing = rows['wind_speed'].isna()
+        runs = missing.ne(missing.shift()).cumsum()
+        lengths = missing.groupby(runs).sum()
+        months = rows.loc[missing, 'timestamp'].dt.strftime('%Y-%m').value_counts()
+        gap_details.append({
+            'Period': period, 'Site': site,
+            'Pressure observed': grid.loc[rows.index, 'sea_level_pressure'].count(),
+            'Pressure missing': rows['sea_level_pressure'].isna().sum(),
+            'Wind missing': missing.sum(),
+            'Wind gaps': lengths.gt(0).sum(),
+            'Single hours': lengths.eq(1).sum(),
+            'Longest (h)': lengths.max(),
+            'Longest start': rows.loc[runs == lengths.idxmax(), 'timestamp'].min() if missing.any() else pd.NaT,
+            'Months affected': len(months),
+            'Peak month': months.index[0] if missing.any() else '-',
+            'Peak hours': months.max() if missing.any() else 0
+        })
+
+gap_table = pd.DataFrame(gap_details).set_index(['Period', 'Site'])
+display(gap_table)
+print(gap_table.groupby(level='Period')[['Wind gaps', 'Single hours']].sum())
+OUT 60              Pressure observed  Pressure missing  Wind missing  Wind gaps  \
+Period Site                                                                 
+Train  0                  8699                 0             0          0   
+       1                  8711                 0            21         10   
+       2                  8739                 0             6          6   
+       3                  8622                 0             8          6   
+       4                  8710                 0             1          1   
+       5                     0              8784            32         16   
+       6                  8607                 0            41         40   
+       7                  8606                 0           170         74   
+       9                  8541                 0           101         98   
+       10                 8641                 0           106         79   
+       11                 8606                 0           170         74   
+       12                 8699                 0            29         13   
+       13                 8663                 0             2          2   
+       14                 8667                 0            30         23   
+       15                 7945                 0           358        213   
+Test   0                 17211                 0             2          2   
+       1                 17222                 0           233         22   
+       2                 17487                 0             9          9   
+       3                 17141                 0            11         11   
+       4                 17397                 0             4          4   
+       5                     0             17520           280         41   
+       6                 17115                 0            67         58   
+       7                 16531                 0           947        161   
+       9                 16921                 0           292        242   
+       10                17123                 0           136         99   
+       11                16531                 0           947        161   
+       12                17250                 0           241         24   
+       13                17315                 0             3          3   
+       14                17271                 0            32         31   
+       15                16252                 0           331        121   
+
+             Single hours  Longest (h)       Longest start  Months affected  \
+Period Site                                                                   
+Train  0                0            0                 NaT                0   
+       1                6            5 2016-02-18 15:00:00                5   
+       2                6            1 2016-05-29 20:00:00                4   
+       3                4            2 2016-07-09 20:00:00                3   
+       4                1            1 2016-01-01 00:00:00                1   
+       5               10            8 2016-03-22 23:00:00                7   
+       6               39            2 2016-05-14 23:00:00               10   
+       7               46           39 2016-01-04 06:00:00               11   
+       9               95            2 2016-01-09 18:00:00               12   
+       10              71           12 2016-10-02 02:00:00               10   
+       11              46           39 2016-01-04 06:00:00               11   
+       12               8           10 2016-03-22 23:00:00                7   
+       13               2            1 2016-03-23 12:00:00                2   
+       14              21            7 2016-06-12 05:00:00               10   
+       15             186           14 2016-06-11 21:00:00               12   
+Test   0                2            1 2018-07-12 21:00:00                2   
+       1               10          149 2018-11-16 17:00:00               10   
+       2                9            1 2017-04-01 21:00:00                6   
+       3               11            1 2017-01-13 05:00:00                9   
+       4                4            1 2017-01-01 00:00:00                3   
+       5               22          149 2018-11-16 17:00:00               14   
+       6               53            5 2018-11-15 19:00:00               20   
+       7               71          202 2017-12-10 13:00:00               23   
+       9              225           22 2017-12-29 23:00:00               24   
+       10              92           11 2018-04-23 02:00:00               20   
+       11              71          202 2017-12-10 13:00:00               23   
+       12              13          149 2018-11-16 17:00:00               12   
+       13               3            1 2017-10-27 13:00:00                2   
+       14              30            2 2017-10-20 16:00:00               18   
+       15              77            8 2017-05-18 03:00:00               22   
+
+            Peak month  Peak hours  
+Period Site                         
+Train  0             -           0  
+       1       2016-02          11  
+       2       2016-07           2  
+       3       2016-07           6  
+       4       2016-01           1  
+       5       2016-02          12  
+       6       2016-04           8  
+       7       2016-01          58  
+       9       2016-01          17  
+       10      2016-05          25  
+       11      2016-01          58  
+       12      2016-03          12  
+       13      2016-03           1  
+       14      2016-06          10  
+       15      2016-01          83  
+Test   0       2018-07           1  
+       1       2018-11         149  
+       2       2017-05           3  
+       3       2017-06           3  
+       4       2018-01           2  
+       5       2018-11         149  
+       6       2018-11           9  
+       7       2017-12         247  
+       9       2017-12          30  
+       10      2018-04          27  
+       11      2017-12         247  
+       12      2018-11         149  
+       13      2017-10           2  
+       14      2018-06           6  
+       15      2017-12          93  
+OUT 60         Wind gaps  Single hours
+Period                         
+Test          989           693
+Train         655           541
+
+CELL 61 **Findings.** Only Site 5 lacks pressure throughout both periods. 541 of 655 training gaps and 693 of 989 test gaps last one hour, but Sites 7 and 11 share a 39-hour gap in January 2016 and a 202-hour gap in December 2017. Sites 1, 5 and 12 also share a 149-hour gap in November 2018. Nearby weather patterns alone cannot supply wind during simultaneous outages.
+CELL 62 ### Choosing a wind speed fallback
+
+We simulate gaps ending at genuine 2016 observations. For each gap length, compare the last available reading with the median for the same clock hour over the preceding 30 days. The median tracks recent seasonal and daily patterns while limiting the effect of unusual winds. Both estimates exclude the simulated gap.
+CELL 63 # Keep genuine readings in chronological order, including history before 2017.
+raw_weather = pd.concat([weather_train_grid, weather_test_grid], ignore_index=True)
+wind = raw_weather.pivot(index='timestamp', columns='site_id', values='wind_speed')
+pressure = raw_weather.pivot(index='timestamp', columns='site_id', values='sea_level_pressure')
+
+# Each clock hour has one row per day. Require at least a week of readings.
+daily_wind = wind.groupby(wind.index.hour).transform(
+    lambda x: x.rolling(30, min_periods=7).median()
+)
+
+# Compare mean absolute errors on the same observed site-hours.
+wind_errors = []
+for hours in [1, 2, 3, 4, 5, 6, 12, 24, 72, 202]:
+    actual = wind.loc['2016']
+    last = actual.shift(hours)
+    typical = daily_wind.loc['2016'].shift(24 * int(np.ceil(hours / 24)))
+    valid = actual.notna() & last.notna() & typical.notna()
+    wind_errors.append({
+        'Gap (h)': hours,
+        'Pairs': valid.sum().sum(),
+        'Last reading MAE': (actual - last).abs().where(valid).stack().mean(),
+        'Same hour MAE': (actual - typical).abs().where(valid).stack().mean()
+    })
+pd.DataFrame(wind_errors).round(3)
+OUT 63    Gap (h)   Pairs  Last reading MAE  Same hour MAE
+0        1  127542             0.984          1.580
+1        2  127497             1.207          1.580
+2        3  127457             1.371          1.580
+3        4  127416             1.511          1.581
+4        5  127379             1.636          1.580
+5        6  127358             1.744          1.580
+6       12  127297             2.122          1.580
+7       24  127323             1.952          1.581
+8       72  126596             2.150          1.592
+9      202  124436             2.439          1.595
+CELL 64 The last reading had lower mean absolute error through four hours. At five hours and every longer duration tested, the recent same-hour median performed better. These comparisons guide the rule and do not measure accuracy during actual outages.
+
+### Pressure evidence for Site 5
+
+Sea-level pressure can move together across sites exposed to similar weather. Compare 24-hour changes in observed air temperature, dew point and wind to reduce the influence of common daily cycles. Use only earlier hours to rank sites for each estimate.
+CELL 65 # Average three correlations with Site 5, using paired genuine readings.
+similarity = pd.DataFrame()
+for column in ['air_temperature', 'dew_temperature', 'wind_speed']:
+    values = raw_weather.pivot(index='timestamp', columns='site_id', values=column)
+    changes = values.diff(24)
+    similarity[column] = changes.expanding(min_periods=168).corr(changes[5]).stack()
+
+# Review the 2016 ranking and compare the two leading donors on shared hours.
+scores = similarity.mean(axis=1, skipna=False).unstack().drop(columns=5)
+ranking = scores.loc['2016'].iloc[-1].sort_values(ascending=False)
+display(ranking.round(3))
+pair = pressure.loc['2016', ranking.head(2).index].dropna()
+print('Paired pressure hours:', len(pair))
+print('Pressure correlation:', round(pair.corr().iloc[0, 1], 3))
+print('Mean absolute difference:', round((pair.iloc[:, 0] - pair.iloc[:, 1]).abs().mean(), 2))
+OUT 65 site_id
+1     0.563
+12    0.470
+9     0.027
+2     0.027
+7     0.023
+11    0.023
+6     0.017
+4     0.001
+3    -0.002
+15   -0.007
+14   -0.010
+13   -0.013
+10   -0.013
+0    -0.027
+Name: 2016-12-31 23:00:00, dtype: float64
+OUT 65 Paired pressure hours: 8646
+Pressure correlation: 0.901
+Mean absolute difference: 4.05
+
+CELL 66 **Pressure limitation.** Sites 1 and 12 ranked highest at the end of 2016. Their pressure correlation was 0.901 over 8,646 paired hours, with a mean absolute difference of 4.05. Their average provides a regional proxy, but no Site 5 readings exist to verify its local accuracy. Keep the pressure missingness flag. Compare models with and without pressure before relying on this feature.
+
+### Fill only the remaining gaps
+
+The fallback uses genuine observations up to the current hour. It assumes other sites report at the same time. At the start of 2016, a same-hour median across available sites provides a temporary baseline when local history or donor rankings are unavailable. This limits the effect of extreme readings but cannot capture local conditions.
+CELL 67 # Carry the last genuine wind speed for up to four hours.
+# For longer gaps, use the site's recent median at the same hour.
+wind_fill = wind.ffill(limit=4).fillna(daily_wind.shift(24))
+
+# Early gaps may have less than a week of history at that hour.
+wind_fill = wind_fill.fillna(wind.rolling(24 * 30, min_periods=1).median())
+wind_fill = wind_fill.T.fillna(wind.median(axis=1)).T
+
+# Rank donors using only observations before the current hour.
+# Recalculate at the start of each day to keep the pair stable within a day.
+daily_scores = scores.reindex(pressure.index).shift(1).iloc[::24]
+donor_mean = pd.Series(index=pressure.index, dtype=float)
+for day, row in daily_scores.iterrows():
+    donors = row.dropna().nlargest(2).index
+    if len(donors) == 2:
+        # A single reporting donor can still provide a current reading.
+        hours = pd.date_range(day, periods=24, freq='h')
+        donor_mean.loc[hours] = pressure.loc[hours, donors].mean(axis=1)
+
+# If both donors are offline, use their recent typical pressure.
+# Use the cross-site baseline only before donor history is available.
+pressure_fill = donor_mean.fillna(donor_mean.rolling(24 * 30, min_periods=1).median())
+print('Hours before donor history:', pressure_fill.isna().sum())
+pressure_fill = pressure_fill.fillna(pressure.median(axis=1))
+
+# Match estimates by site and timestamp without changing observed values.
+for data in [weather_train_processed, weather_test_processed]:
+    for site, rows in data.groupby('site_id'):
+        missing = rows.loc[rows['wind_speed'].isna()]
+        data.loc[missing.index, 'wind_speed'] = missing['timestamp'].map(wind_fill[site])
+
+    missing = data.loc[data['sea_level_pressure'].isna()]
+    assert missing['site_id'].eq(5).all()
+    data.loc[missing.index, 'sea_level_pressure'] = missing['timestamp'].map(pressure_fill)
+OUT 67 Hours before donor history: 216
+
+CELL 68 ### Final weather checks
+
+Compare wind estimates with genuine wind readings and Site 5 pressure with genuine donor readings. The distributions help identify unrealistic values or reduced variability. They cannot establish accuracy at missing hours.
+CELL 69 checks = []
+for period, grid, data, hours in [
+    ('Train', weather_train_grid, weather_train_processed, 8784),
+    ('Test', weather_test_grid, weather_test_processed, 17520)
+]:
+    # Check keys, hourly spacing, site coverage and missingness flags.
+    assert set(data['site_id']) == set(education_sites)
+    assert data.groupby('site_id').size().eq(hours).all()
+    assert not data.duplicated(['site_id', 'timestamp']).any()
+    assert data.groupby('site_id')['timestamp'].diff().dropna().eq(expected_interval).all()
+    fixed = grid.columns.drop(weather_cols)
+    assert data[fixed].equals(grid[fixed])
+    assert data['precip_was_missing'].equals(grid['precip_depth_1_hr_was_missing'])
+
+    # Compare every original measurement with its final value.
+    assert np.isfinite(data[weather_cols]).all().all()
+    for column in weather_cols:
+        observed = grid[column].notna()
+        assert data.loc[observed, column].equals(grid.loc[observed, column])
+
+    assert data['wind_speed'].ge(0).all()
+    assert data['sea_level_pressure'].gt(0).all()
+    print(period, 'checks passed. Missing weather values:', data[weather_cols].isna().sum().sum())
+
+    # Summarize only the two additional fallback estimates.
+    for column in ['wind_speed', 'sea_level_pressure']:
+        if column == 'wind_speed':
+            reference = grid[column].dropna()
+            estimates = data.loc[grid[column].isna(), column]
+        else:
+            reference = grid.loc[grid['site_id'].isin(ranking.head(2).index), column].dropna()
+            estimates = data.loc[data['site_id'] == 5, column]
+
+        for source, values in [('Observed', reference), ('Estimated', estimates)]:
+            checks.append({'Period': period, 'Feature': column, 'Source': source,
+                           'Count': len(values), 'Min': values.min(), 'Mean': values.mean(),
+                           'Median': values.median(), 'SD': values.std(), 'Max': values.max()})
+
+pd.DataFrame(checks).round(2)
+OUT 69 Train checks passed. Missing weather values: 0
+Test checks passed. Missing weather values: 0
+
+OUT 69   Period             Feature     Source   Count     Min     Mean  Median  \
+0  Train          wind_speed   Observed  130685    0.00     3.57     3.1   
+1  Train          wind_speed  Estimated    1075    0.00     3.63     3.2   
+2  Train  sea_level_pressure   Observed   17410  968.20  1015.21  1016.7   
+3  Train  sea_level_pressure  Estimated    8784  976.15  1015.82  1017.0   
+4   Test          wind_speed   Observed  259265    0.00     3.56     3.1   
+5   Test          wind_speed  Estimated    3535    0.00     3.59     3.6   
+6   Test  sea_level_pressure   Observed   34472  972.00  1014.72  1016.0   
+7   Test  sea_level_pressure  Estimated   17520  976.20  1014.72  1015.9   
+
+      SD      Max  
+0   2.35    19.00  
+1   2.17    12.80  
+2  11.17  1045.50  
+3  10.08  1043.40  
+4   2.33    24.20  
+5   1.69    15.40  
+6  10.96  1041.50  
+7  10.55  1039.65  
+CELL 70 **Interpretation.** Estimated wind means were close to observed means in training (3.63 versus 3.57) and test (3.59 versus 3.56). Test estimates varied less (standard deviation 1.69 versus 2.33), so long gaps may understate strong winds. Site 5 pressure stayed within the observed donor range in each period. The first 216 hours used the cross-site baseline and are especially uncertain.
+
+The fallback uses current and earlier observations only, carrying genuine history from 2016 into 2017. The original function still uses backward filling, interpolation and full-period medians. For real-time forecasting, those earlier steps would need a separate review.
+CELL 71 ## Feature Engineering & Preprocessing
+CELL 72 # Create relative_humidity and temp_diff_from_comfort
+for df in [weather_train_processed, weather_test_processed]:
+
+    # Relative humidity
+    df["relative_humidity"] = 100 * (
+        np.exp((17.625 * df["dew_temperature"]) / (243.04 + df["dew_temperature"])) /
+        np.exp((17.625 * df["air_temperature"]) / (243.04 + df["air_temperature"]))
+    )
+
+    # Keep humidity in realistic range
+    df["relative_humidity"] = df["relative_humidity"].clip(0, 100)
+
+    # Temperature difference from comfort (21°C)
+    df["temp_diff_from_comfort"] = (df["air_temperature"] - 21).abs()
+CELL 73 # Select weather features, including relative humidity
+selected_cols = list(weather_cols) + ['relative_humidity']
+
+# Compare remaining missing values in both datasets
+pd.DataFrame({
+    'Train': weather_train_processed[selected_cols].isna().sum(),
+    'Test': weather_test_processed[selected_cols].isna().sum()
+})
+OUT 73                     Train  Test
+air_temperature         0     0
+cloud_coverage          0     0
+dew_temperature         0     0
+precip_depth_1_hr       0     0
+sea_level_pressure      0     0
+wind_direction          0     0
+wind_speed              0     0
+relative_humidity       0     0
+CELL 74 from pathlib import Path
+
+# Specify the output folder
+# output_folder = Path(r"C:\Users\PC\Documents\data_processed\basic-processing")
+
+output_folder = Path(r"C:\Users\TALAL ALOTHMAN\Documents\processed_data\basic-processing")
+
+
+# Create the folder if it does not exist
+output_folder.mkdir(parents=True, exist_ok=True)
+
+# Save building data processed 
+weather_train_processed.to_csv(
+    output_folder / 'weather_train_processed.csv',
+    index=False
+)
+
+weather_test_processed.to_csv(
+    output_folder / 'weather_test_processed.csv',
+    index=False
+)
+
+print('all datasets have been saved successfully.')
+OUT 74 all datasets have been saved successfully.
+

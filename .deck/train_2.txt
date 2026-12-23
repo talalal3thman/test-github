@@ -1,0 +1,453 @@
+CELL 0 # Hourly energy use in Education buildings
+
+We follow each meter separately through 2016. The future test rows identify which series need predictions. Only training data supply readings.
+
+### 0.1 Import libraries
+CELL 1 import pandas as pd
+import numpy as np
+
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+CELL 2 # Update this folder when running the notebook on another computer.
+
+# if i'm using the PC
+# path = Path(r"C:\Users\PC\iCloudDrive\GA\ashare-energy-prediction-dataset")
+
+# if i'm using the laptop
+path = Path(r"C:\Users\TALAL ALOTHMAN\iCloudDrive\GA\ashare-energy-prediction-dataset")
+
+# Read the weather observations for the training and test periods.
+test = pd.read_csv(path / "test.csv", parse_dates=["timestamp"])
+train = pd.read_csv(path / "train.csv", parse_dates=["timestamp"])
+
+
+# Select sites from the metadata rather than hard-coding site numbers.
+buildings_df = pd.read_csv(path / "building_metadata.csv")
+education_buildings = buildings_df.loc[buildings_df['primary_use'] == 'Education', 'building_id'].copy()
+
+train = train[train['building_id'].isin(education_buildings)].copy()
+test = test[test['building_id'].isin(education_buildings)].copy()
+
+print('Education buildings:', len(education_buildings))
+print('Filtered train and test shapes:', train.shape, test.shape)
+train.head()
+OUT 2 Education buildings: 549
+Filtered train and test shapes: (8165504, 4) (16801680, 4)
+
+OUT 2    building_id  meter  timestamp  meter_reading
+0            0      0 2016-01-01            0.0
+1            1      0 2016-01-01            0.0
+2            2      0 2016-01-01            0.0
+3            3      0 2016-01-01            0.0
+4            4      0 2016-01-01            0.0
+CELL 3 ## Basic EDA
+CELL 4 print(train.shape)
+train.info()
+OUT 4 (8165504, 4)
+<class 'pandas.DataFrame'>
+Index: 8165504 entries, 0 to 20216096
+Data columns (total 4 columns):
+ #   Column         Dtype         
+---  ------         -----         
+ 0   building_id    int64         
+ 1   meter          int64         
+ 2   timestamp      datetime64[us]
+ 3   meter_reading  float64       
+dtypes: datetime64[us](1), float64(1), int64(2)
+memory usage: 311.5 MB
+
+CELL 5 train = train.sort_values(by= ['building_id', 'meter', 'timestamp'], ignore_index=True)
+train.head(10)
+
+OUT 5    building_id  meter           timestamp  meter_reading
+0            0      0 2016-01-01 00:00:00            0.0
+1            0      0 2016-01-01 01:00:00            0.0
+2            0      0 2016-01-01 02:00:00            0.0
+3            0      0 2016-01-01 03:00:00            0.0
+4            0      0 2016-01-01 04:00:00            0.0
+5            0      0 2016-01-01 05:00:00            0.0
+6            0      0 2016-01-01 06:00:00            0.0
+7            0      0 2016-01-01 07:00:00            0.0
+8            0      0 2016-01-01 08:00:00            0.0
+9            0      0 2016-01-01 09:00:00            0.0
+CELL 6 train['meter_reading'].describe()
+OUT 6 count    8.165504e+06
+mean     4.585092e+03
+std      2.410069e+05
+min      0.000000e+00
+25%      2.512082e+01
+50%      1.067500e+02
+75%      3.682490e+02
+max      2.190470e+07
+Name: meter_reading, dtype: float64
+CELL 7 print("Unique buildings:", train['building_id'].nunique())
+print("Unique meters:", train['meter'].nunique())
+
+print("Zero readings:", (train['meter_reading'] == 0).sum())
+print("Negative readings:", (train['meter_reading'] < 0).sum())
+OUT 7 Unique buildings: 549
+Unique meters: 4
+Zero readings: 790418
+Negative readings: 0
+
+CELL 8 train.duplicated(subset=['building_id', 'meter', 'timestamp']).sum()
+OUT 8 np.int64(0)
+CELL 9 ## Missing Value Analysis
+CELL 10 train_null_summary = pd.DataFrame({
+    'Null Count': train.isnull().sum(),
+    'Null Percentage (%)': train.isnull().mean() * 100
+}).round(2)
+
+train_null_summary    
+# this table will show us the missing values within the exist observations, it won't detect missing observation rows
+OUT 10                Null Count  Null Percentage (%)
+building_id             0                  0.0
+meter                   0                  0.0
+timestamp               0                  0.0
+meter_reading           0                  0.0
+CELL 11 #### Temporal Consistency Analysis
+CELL 12 # Check that timestamps fall on whole hours before counting missing hours.
+assert train['timestamp'].eq(train['timestamp'].dt.floor('h')).all()
+
+# Define the expected time interval and annual boundaries
+expected_interval = pd.Timedelta(hours=1)
+start_date = pd.Timestamp('2016-01-01 00:00:00')
+end_date = pd.Timestamp('2016-12-31 23:00:00')
+
+# Calculate time intervals within each building-meter combination
+train_time_diff = train.groupby(
+    ['building_id', 'meter']
+)['timestamp'].diff()
+
+# Identify the first and last timestamps of each time series
+boundaries = train.groupby(
+    ['building_id', 'meter']
+)['timestamp'].agg(['min', 'max'])
+
+# Calculate gaps before the first and after the last observation
+start_gaps = boundaries['min'] - start_date
+end_gaps = end_date - boundaries['max']
+
+# Combine internal and external gaps
+# Add one hour to boundary gaps to maintain consistency with internal intervals
+train_valid_diff = pd.concat([
+    train_time_diff.dropna(),
+    start_gaps[start_gaps > pd.Timedelta(0)] + expected_interval,
+    end_gaps[end_gaps > pd.Timedelta(0)] + expected_interval
+], ignore_index=True)
+
+# Count regular and irregular intervals
+regular = (train_valid_diff == expected_interval).sum()
+irregular = (train_valid_diff != expected_interval).sum()
+
+# Display sampling frequency summary
+print(f'Expected interval: {expected_interval}')
+print(f'Regular intervals: {regular:,}')
+print(f'Irregular intervals: {irregular:,}')
+print(f'Regular percentage: {regular / len(train_valid_diff):.4%}')
+print(f'Irregular percentage: {irregular / len(train_valid_diff):.4%}')
+
+
+# Extract observations following an internal temporal gap
+gap_train = train.loc[
+    train_time_diff > expected_interval,
+    ['building_id', 'meter', 'timestamp']
+].copy()
+
+gap_train['time_gap'] = train_time_diff.loc[gap_train.index]
+
+# Calculate missing hourly observations within each internal gap
+gap_train['missing_observations'] = (
+    gap_train['time_gap'] / expected_interval - 1
+).astype(int)
+
+# Label internal gaps
+gap_train['gap_type'] = 'internal'
+
+# Include gaps at the beginning and end of the year
+for gaps, gap_type in [(start_gaps, 'start'), (end_gaps, 'end')]:
+
+    # Extract building-meter combinations with boundary gaps
+    boundary_gaps = gaps[gaps > pd.Timedelta(0)].reset_index(name='time_gap')
+
+    # Calculate missing hourly observations within boundary gaps
+    boundary_gaps['missing_observations'] = (
+        boundary_gaps['time_gap'] / expected_interval
+    ).astype(int)
+
+    boundary_gaps['gap_type'] = gap_type
+
+    # Combine internal and external gaps
+    gap_train = pd.concat([gap_train, boundary_gaps], ignore_index=True)
+
+# Express gap duration as the actual duration of missing observations
+gap_train['time_gap'] = gap_train['missing_observations'] * expected_interval
+
+# Display the largest temporal gaps
+gap_train.sort_values('time_gap', ascending=False)
+OUT 12 Expected interval: 0 days 01:00:00
+Regular intervals: 8,156,164
+Irregular intervals: 8,425
+Regular percentage: 99.8968%
+Irregular percentage: 0.1032%
+
+OUT 12       building_id  meter           timestamp          time_gap  \
+8397          403      0                 NaT 346 days 01:00:00   
+8413         1327      2                 NaT 335 days 14:00:00   
+8423         1024      0                 NaT 241 days 15:00:00   
+8399          568      0                 NaT 221 days 13:00:00   
+8401          604      0                 NaT 193 days 15:00:00   
+...           ...    ...                 ...               ...   
+4261          896      0 2016-10-17 08:00:00   0 days 01:00:00   
+4260          896      0 2016-10-17 02:00:00   0 days 01:00:00   
+4259          896      0 2016-10-16 02:00:00   0 days 01:00:00   
+4258          896      0 2016-10-15 02:00:00   0 days 01:00:00   
+4212          895      0 2016-03-30 11:00:00   0 days 01:00:00   
+
+      missing_observations  gap_type  
+8397                  8305     start  
+8413                  8054     start  
+8423                  5799       end  
+8399                  5317     start  
+8401                  4647     start  
+...                    ...       ...  
+4261                     1  internal  
+4260                     1  internal  
+4259                     1  internal  
+4258                     1  internal  
+4212                     1  internal  
+
+[8425 rows x 6 columns]
+CELL 13 # Summarize temporal gaps for each building-meter combination
+train_missing_summary = gap_train.groupby(
+    ['building_id', 'meter']
+).agg(
+    number_of_gaps=('time_gap', 'count'),
+    total_time_gap=('time_gap', 'sum'),
+    missing_observations=('missing_observations', 'sum')
+).reset_index()
+
+# Calculate the average duration per gap
+train_missing_summary['time_gap_per_one_gap'] = (
+    train_missing_summary['total_time_gap'] /
+    train_missing_summary['number_of_gaps']
+)
+
+# Calculate the percentage of missing hourly observations throughout 2016
+train_missing_summary['missing_percentage'] = (
+    train_missing_summary['missing_observations'] / (366 * 24) * 100
+).round(2)
+
+# Sort by the number of missing observations and average gap duration
+train_missing_summary = train_missing_summary.sort_values(
+    ['time_gap_per_one_gap', 'missing_observations'],
+    ascending=False
+).reset_index(drop=True)
+
+# Display total missing observations throughout the year
+print(f"Total missing hourly observations: "
+      f"{train_missing_summary['missing_observations'].sum():,}")
+
+train_missing_summary
+OUT 13 Total missing hourly observations: 258,352
+
+OUT 13      building_id  meter  number_of_gaps    total_time_gap  \
+0            403      0               1 346 days 01:00:00   
+1           1327      2               2 340 days 15:00:00   
+2           1024      0               4 241 days 19:00:00   
+3           1361      2               3 180 days 14:00:00   
+4            555      0               3 171 days 23:00:00   
+..           ...    ...             ...               ...   
+736         1067      0               1   0 days 01:00:00   
+737         1088      1               1   0 days 01:00:00   
+738         1095      0               1   0 days 01:00:00   
+739         1231      0               1   0 days 01:00:00   
+740         1267      3               1   0 days 01:00:00   
+
+     missing_observations time_gap_per_one_gap  missing_percentage  
+0                    8305    346 days 01:00:00               94.55  
+1                    8175    170 days 07:30:00               93.07  
+2                    5803     60 days 10:45:00               66.06  
+3                    4334     60 days 04:40:00               49.34  
+4                    4127     57 days 07:40:00               46.98  
+..                    ...                  ...                 ...  
+736                     1      0 days 01:00:00                0.01  
+737                     1      0 days 01:00:00                0.01  
+738                     1      0 days 01:00:00                0.01  
+739                     1      0 days 01:00:00                0.01  
+740                     1      0 days 01:00:00                0.01  
+
+[741 rows x 7 columns]
+CELL 14 # Separate gaps between readings from possible late starts and early stops.
+internal = gap_train.loc[gap_train['gap_type'] == 'internal', 'missing_observations']
+print('Internal gaps of up to 3 hours', internal.le(3).sum())
+print('Hours in these gaps', internal[internal <= 3].sum())
+print('Series with gaps', len(train_missing_summary))
+gap_train.groupby('gap_type')['missing_observations'].agg(['size', 'sum', 'max'])
+OUT 14 Internal gaps of up to 3 hours 6460
+Hours in these gaps 8377
+Series with gaps 741
+
+OUT 14           size     sum   max
+gap_type                    
+end          8   14390  5799
+internal  8381  178115  2612
+start       36   65847  8305
+CELL 15 The annual benchmark assumes 8,784 hours for each building-meter pair seen in training. A gap event can span many hours. Start and end gaps may reflect changes in meter operation, so we report them separately.
+CELL 16 # Summarize observed coverage without creating a full hourly grid.
+coverage = train.groupby(['building_id', 'meter']).agg(
+    first_reading=('timestamp', 'min'),
+    last_reading=('timestamp', 'max'),
+    observed_hours=('timestamp', 'size')
+)
+coverage['expected_hours_in_span'] = (366*24)
+
+coverage['missing_hours_in_span'] = coverage['expected_hours_in_span'] - coverage['observed_hours']
+coverage['coverage_pct'] = (100 * coverage['observed_hours'] / coverage['expected_hours_in_span']).round(2)
+coverage.sort_values('missing_hours_in_span', ascending=False).head(10)
+OUT 16                         first_reading        last_reading  observed_hours  \
+building_id meter                                                           
+403         0     2016-12-12 01:00:00 2016-12-31 23:00:00             479   
+1327        2     2016-12-01 14:00:00 2016-12-31 23:00:00             609   
+604         0     2016-07-12 15:00:00 2016-12-31 23:00:00            1012   
+1024        0     2016-01-01 00:00:00 2016-05-04 08:00:00            2981   
+568         0     2016-08-09 13:00:00 2016-12-31 23:00:00            3298   
+745         2     2016-01-01 00:00:00 2016-12-31 23:00:00            3378   
+29          0     2016-01-06 20:00:00 2016-12-31 23:00:00            3811   
+1361        2     2016-06-23 14:00:00 2016-12-31 23:00:00            4450   
+555         0     2016-06-20 06:00:00 2016-12-31 23:00:00            4657   
+745         1     2016-02-22 10:00:00 2016-12-28 09:00:00            4899   
+
+                   expected_hours_in_span  missing_hours_in_span  coverage_pct  
+building_id meter                                                               
+403         0                        8784                   8305          5.45  
+1327        2                        8784                   8175          6.93  
+604         0                        8784                   7772         11.52  
+1024        0                        8784                   5803         33.94  
+568         0                        8784                   5486         37.55  
+745         2                        8784                   5406         38.46  
+29          0                        8784                   4973         43.39  
+1361        2                        8784                   4334         50.66  
+555         0                        8784                   4127         53.02  
+745         1                        8784                   3885         55.77  
+CELL 17 ## Feature Engineering & Preprocessing
+CELL 18 def get_season(month):
+    if month in [12, 1, 2]:
+        return 0  # winter
+    elif month in [3, 4, 5]:
+        return 1  # spring
+    elif month in [6, 7, 8]:
+        return 2  # summer
+    else:
+        return 3  # autumn
+
+def add_calendar_features(data):
+    time = data['timestamp'].dt
+    data['hour'] = time.hour
+    data['day_of_week'] = time.dayofweek
+    data['month'] = time.month
+    data['day_of_year'] = time.dayofyear
+    data['is_weekend'] = (data['day_of_week'] >= 5).astype('int8')
+    weekday = data['day_of_week'] < 5
+    data['is_business_hours'] = (weekday & data['hour'].between(8, 18)).astype('int8')
+    data['season'] = data['month'].map(get_season).astype('int8')
+    
+    return(data)
+
+
+train = add_calendar_features(train)
+test = add_calendar_features(test)
+CELL 19 train
+OUT 19          building_id  meter           timestamp  meter_reading  hour  \
+0                  0      0 2016-01-01 00:00:00          0.000     0   
+1                  0      0 2016-01-01 01:00:00          0.000     1   
+2                  0      0 2016-01-01 02:00:00          0.000     2   
+3                  0      0 2016-01-01 03:00:00          0.000     3   
+4                  0      0 2016-01-01 04:00:00          0.000     4   
+...              ...    ...                 ...            ...   ...   
+8165499         1445      0 2016-12-31 19:00:00          5.750    19   
+8165500         1445      0 2016-12-31 20:00:00          5.850    20   
+8165501         1445      0 2016-12-31 21:00:00          5.725    21   
+8165502         1445      0 2016-12-31 22:00:00          5.775    22   
+8165503         1445      0 2016-12-31 23:00:00          4.825    23   
+
+         day_of_week  month  day_of_year  is_weekend  is_business_hours  \
+0                  4      1            1           0                  0   
+1                  4      1            1           0                  0   
+2                  4      1            1           0                  0   
+3                  4      1            1           0                  0   
+4                  4      1            1           0                  0   
+...              ...    ...          ...         ...                ...   
+8165499            5     12          366           1                  0   
+8165500            5     12          366           1                  0   
+8165501            5     12          366           1                  0   
+8165502            5     12          366           1                  0   
+8165503            5     12          366           1                  0   
+
+         season  
+0             0  
+1             0  
+2             0  
+3             0  
+4             0  
+...         ...  
+8165499       0  
+8165500       0  
+8165501       0  
+8165502       0  
+8165503       0  
+
+[8165504 rows x 11 columns]
+CELL 20 train.isnull().sum()
+OUT 20 building_id          0
+meter                0
+timestamp            0
+meter_reading        0
+hour                 0
+day_of_week          0
+month                0
+day_of_year          0
+is_weekend           0
+is_business_hours    0
+season               0
+dtype: int64
+CELL 21 test.isnull().sum()
+OUT 21 row_id               0
+building_id          0
+meter                0
+timestamp            0
+hour                 0
+day_of_week          0
+month                0
+day_of_year          0
+is_weekend           0
+is_business_hours    0
+season               0
+dtype: int64
+CELL 22 # from pathlib import Path
+
+# # Specify the output folder
+# # output_folder = Path(r"C:\Users\PC\Documents\data_processed\basic-processing")
+
+# output_folder = Path(r"C:\Users\TALAL ALOTHMAN\Documents\processed_data\basic-processing")
+
+
+# # Create the folder if it does not exist
+# output_folder.mkdir(parents=True, exist_ok=True)
+
+# # Save building data processed 
+# train.to_csv(
+#     output_folder / 'train.csv',
+#     index=False
+# )
+
+# test.to_csv(
+#     output_folder / 'test.csv',
+#     index=False
+# )
+
+# print('all datasets have been saved successfully.')
+OUT 22 all datasets have been saved successfully.
+

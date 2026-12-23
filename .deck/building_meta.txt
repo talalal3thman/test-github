@@ -1,0 +1,424 @@
+CELL 0 # Education Building Metadata: Exploratory Analysis
+
+This notebook checks building metadata for **Education buildings only**, before joining it to energy readings and weather. Each row describes one building. We examine structure, missing values, distributions, and relationships between building characteristics, then prepare candidate features.
+
+`building_id` is the building join key; `site_id` connects buildings to weather. Both are identifiers, so their numerical averages and correlations have no practical meaning. All retained buildings have the same `primary_use`, so comparisons between uses are not informative here. This table has no energy target or timestamp: consumption relationships and time-series analysis belong after merging.
+
+### 4.4.0 Import and Load Data
+CELL 1 import pandas as pd
+from pathlib import Path
+import seaborn as sns
+import matplotlib.pyplot as plt
+import numpy as np
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.impute import SimpleImputer
+CELL 2 # Update this folder when running the notebook on another computer.
+# path = Path(r"C:\Users\PC\iCloudDrive\GA\ashare-energy-prediction-dataset")
+
+path = Path(r"C:\Users\TALAL ALOTHMAN\iCloudDrive\GA\ashare-energy-prediction-dataset")
+
+# Read the shared building metadata table.
+buildings_df = pd.read_csv(path / "building_metadata.csv")
+buildings_df.head()
+OUT 2    site_id  building_id primary_use  square_feet  year_built  floor_count
+0        0            0   Education         7432      2008.0          NaN
+1        0            1   Education         2720      2004.0          NaN
+2        0            2   Education         5376      1991.0          NaN
+3        0            3   Education        23685      2002.0          NaN
+4        0            4   Education       116607      1975.0          NaN
+CELL 3 ### 4.4.1 Basic EDA
+CELL 4 buildings_df[['year_built', 'floor_count']] = buildings_df[['year_built', 'floor_count']].astype('Int64')
+CELL 5 buildings_df = buildings_df[buildings_df['primary_use'] == 'Education'].copy()
+print(buildings_df.shape)
+buildings_df.info()
+OUT 5 (549, 6)
+<class 'pandas.DataFrame'>
+Index: 549 entries, 0 to 1445
+Data columns (total 6 columns):
+ #   Column       Non-Null Count  Dtype
+---  ------       --------------  -----
+ 0   site_id      549 non-null    int64
+ 1   building_id  549 non-null    int64
+ 2   primary_use  549 non-null    str  
+ 3   square_feet  549 non-null    int64
+ 4   year_built   326 non-null    Int64
+ 5   floor_count  172 non-null    Int64
+dtypes: Int64(2), int64(3), str(1)
+memory usage: 36.0 KB
+
+CELL 6 numeric_cols = ['square_feet', 'year_built', 'floor_count']
+buildings_df[numeric_cols].describe()
+OUT 6          square_feet   year_built  floor_count
+count     549.000000        326.0        172.0
+mean   104329.000000  1962.579755     4.732558
+std     94319.250196    31.844595     3.678369
+min      2010.000000       1900.0          1.0
+25%     40706.000000      1935.75          2.0
+50%     79700.000000       1966.0          4.0
+75%    137040.000000       1986.0          6.0
+max    764237.000000       2017.0         26.0
+CELL 7 print('Unique buildings:', buildings_df['building_id'].nunique())
+print('Unique sites:', buildings_df['site_id'].nunique())
+# print('Primary uses:', buildings_df['primary_use'].nunique())
+print('Duplicate rows:', buildings_df.duplicated().sum())
+print('Duplicate building keys:', buildings_df.duplicated('building_id').sum())
+
+assert buildings_df['building_id'].notna().all()
+assert buildings_df['site_id'].notna().all()
+assert buildings_df['building_id'].is_unique
+OUT 7 Unique buildings: 549
+Unique sites: 15
+Duplicate rows: 0
+Duplicate building keys: 0
+
+CELL 8 **Findings and interpretation:** There are 549 Education buildings across 15 sites. No duplicate rows or building keys were found. Site 8 has no Education buildings in this metadata. Each building can therefore supply at most one metadata match when joined on `building_id`. This does not yet establish whether every selected energy record has a metadata match. All summaries below refer only to Education buildings.
+CELL 9 ### 4.4.2 Missing Value Analysis
+CELL 10 building_null_summary = pd.DataFrame({
+    'Null Count': buildings_df.isna().sum(),
+    'Null Percentage (%)': buildings_df.isna().mean() * 100
+}).round(2)
+building_null_summary
+OUT 10              Null Count  Null Percentage (%)
+site_id               0                 0.00
+building_id           0                 0.00
+primary_use           0                 0.00
+square_feet           0                 0.00
+year_built          223                40.62
+floor_count         377                68.67
+CELL 11 site_missing_pct = buildings_df.groupby('site_id')[['year_built', 'floor_count']].agg(
+    lambda x: x.isna().mean() * 100
+).astype('float64')
+
+plt.figure(figsize=(8, 7))
+sns.heatmap(site_missing_pct, annot=True, fmt='.1f', cmap='YlOrRd',
+            vmin=0, vmax=100, cbar_kws={'label': 'Missing values (%)'})
+plt.title('Missing building characteristics by site')
+plt.xlabel('Building characteristic')
+plt.ylabel('Site ID')
+plt.tight_layout()
+plt.show()
+OUT 11 <Figure size 800x700 with 2 Axes>
+CELL 12 **Findings and interpretation:** `year_built` has 223 missing values (40.62%) and `floor_count` has 377 (68.67%). The other four columns are complete. Construction year is entirely missing at sites 6, 9, 10, 11, 12, 13, and 14; floor count is entirely missing at nine of the 15 represented sites.
+
+Missingness depends strongly on site, so the available years and floor counts may not represent all Education buildings. A site median cannot fill an entirely empty site column. Keep missingness indicators and compare models with and without these heavily incomplete features. These patterns do not establish why values are missing.
+CELL 13 ### 4.4.3 Univariate Analysis
+CELL 14 # Flag suspicious values without automatically removing buildings.
+quality_checks = pd.Series({
+    'nonpositive_square_feet': buildings_df['square_feet'].le(0).sum(),
+    'nonpositive_floor_count': buildings_df['floor_count'].le(0).sum(),
+    'fractional_floor_count': buildings_df['floor_count'].dropna().mod(1).ne(0).sum(),
+    'nonpositive_year_built': buildings_df['year_built'].le(0).sum(),
+    'year_built_after_2016': buildings_df['year_built'].gt(2016).sum()
+}, name='Flagged buildings')
+print(quality_checks)
+buildings_df.loc[buildings_df['year_built'].gt(2016)]
+OUT 14 nonpositive_square_feet    0
+nonpositive_floor_count    0
+fractional_floor_count     0
+nonpositive_year_built     0
+year_built_after_2016      1
+Name: Flagged buildings, dtype: int64
+
+OUT 14      site_id  building_id primary_use  square_feet  year_built  floor_count
+363        3          363   Education        69300        2017         <NA>
+CELL 15 **Findings and interpretation:** Observed areas and floor counts are positive, and floor counts are whole numbers. Building 363 is recorded as constructed in 2017, after the 2016 training period. Keep the source value for review; do not turn it into a negative age or silently change the year. These targeted checks do not prove that all metadata are correct.
+CELL 16 # Compare the original and log scales without changing the raw table.
+fig, axes = plt.subplots(2, 2, figsize=(13, 8))
+
+sns.histplot(buildings_df['square_feet'], bins=40, ax=axes[0, 0])
+axes[0, 0].set_title('Building area: original scale')
+axes[0, 0].set_xlabel('Area (square feet)')
+
+sns.histplot(np.log1p(buildings_df['square_feet']), bins=40, ax=axes[0, 1])
+axes[0, 1].set_title('Building area: log scale')
+axes[0, 1].set_xlabel('log(1 + square feet)')
+
+sns.histplot(buildings_df['year_built'].dropna(), bins=30, ax=axes[1, 0])
+axes[1, 0].set_title('Observed construction years')
+
+sns.histplot(buildings_df['floor_count'].dropna(), discrete=True, ax=axes[1, 1])
+axes[1, 1].set_title('Observed floor counts')
+
+for ax in axes.flat:
+    ax.set_ylabel('Buildings')
+plt.tight_layout()
+plt.show()
+
+print('Area skewness:', round(buildings_df['square_feet'].skew(), 2))
+OUT 16 <Figure size 1300x800 with 4 Axes>
+OUT 16 Area skewness: 2.35
+
+CELL 17 **Findings and interpretation:** Education building area ranges from 2,010 to 764,237 square feet. Its mean (104,329) exceeds its median (79,700), and skewness is 2.35, showing a long right tail. The log transformation compresses this tail; large buildings are not automatically errors and are retained.
+
+Observed construction years range from 1900 to 2017, with a median of 1966. Observed floor counts range from 1 to 26, with a median of 4. These summaries use only 326 known years and 172 known floor counts, respectively, so they should not be presented as the distribution of all Education buildings.
+CELL 18 site_counts = buildings_df['site_id'].value_counts().sort_index()
+plt.figure(figsize=(10, 6))
+site_counts.plot.bar()
+plt.title('Education buildings by site')
+plt.xlabel('Site ID')
+plt.ylabel('Buildings')
+plt.tight_layout()
+plt.show()
+pd.DataFrame({'Buildings': site_counts, 'Percentage (%)': site_counts / len(buildings_df) * 100}).round(2)
+OUT 18 <Figure size 1000x600 with 1 Axes>
+OUT 18          Buildings  Percentage (%)
+site_id                           
+0               30            5.46
+1               22            4.01
+2               61           11.11
+3               92           16.76
+4               66           12.02
+5               49            8.93
+6               15            2.73
+7               15            2.73
+9               63           11.48
+10              14            2.55
+11               5            0.91
+12              20            3.64
+13              25            4.55
+14              26            4.74
+15              46            8.38
+CELL 19 **Findings and interpretation:** Site 3 has the most Education buildings: 92 (16.76% of this subset). Site 11 has the fewest: 5 (0.91%). All 549 buildings have the same primary use, so a primary-use count plot would add no information. Unequal site sizes mean pooled summaries give more weight to larger sites; small sites provide limited evidence for comparisons. These counts describe buildings, not energy consumption or the number of hourly readings.
+CELL 20 ### 4.4.4 Relationships Between Building Characteristics
+CELL 21 site_summary = buildings_df.groupby('site_id').agg(
+    buildings=('building_id', 'size'),  # 'size' includes the null value, but 'count' doesn't
+    median_area=('square_feet', 'median'),
+    known_years=('year_built', 'count'),
+    known_floors=('floor_count', 'count')
+).sort_values('median_area', ascending=False)
+site_summary
+OUT 21          buildings  median_area  known_years  known_floors
+site_id                                                   
+7               15     290625.0           14            15
+9               63     126077.0            0             0
+13              25     100813.0            0             0
+11               5      93206.0            0             0
+14              26      88893.5            0             0
+12              20      85530.0            0             6
+15              46      82926.0           40             0
+10              14      79616.0            0            14
+2               61      78268.0           39             0
+6               15      75929.0            0             0
+3               92      73000.0           72             0
+0               30      72175.5           30             0
+1               22      64707.5           18            22
+4               66      62468.0           64            66
+5               49      28826.0           49            49
+CELL 22 plt.figure(figsize=(12, 7))
+sns.boxplot(data=buildings_df, x='square_feet', y='site_id', order=site_summary.index, orient='h')
+plt.xscale('log')
+plt.title('Education building area by site')
+plt.xlabel('Area in square feet (log axis)')
+plt.ylabel('Site ID')
+plt.tight_layout()
+plt.show()
+OUT 22 <Figure size 1200x700 with 1 Axes>
+CELL 23 # Exclude identifiers and show how many observed pairs support each correlation.
+observed = buildings_df[numeric_cols].notna().astype(int)
+pair_counts = observed.T.dot(observed)
+print('Observed pairs per comparison:')
+print(pair_counts)
+plt.figure(figsize=(7, 5))
+sns.heatmap(buildings_df[numeric_cols].corr(), annot=True, fmt='.2f',
+            cmap='coolwarm', vmin=-1, vmax=1, center=0)
+plt.title('Pearson correlations: observed building characteristics')
+plt.tight_layout()
+plt.show()
+OUT 23 Observed pairs per comparison:
+             square_feet  year_built  floor_count
+square_feet          549         326          172
+year_built           326         326          145
+floor_count          172         145          172
+
+OUT 23 <Figure size 700x500 with 2 Axes>
+CELL 24 **Interpretation:** Area and floor count have a positive Pearson correlation of about 0.62, based on 172 Education buildings with both values. Area and construction year have a weak positive correlation of about 0.20, based on 326 buildings. Year and floor count have a correlation of about 0.21, based on only 145 complete pairs.
+
+Site 7 has the highest median area (290,625 square feet, 15 buildings), while site 5 has the lowest (28,826 square feet, 49 buildings). The boxplots compare area distributions within Education; site labels identify groups and do not represent numerical ranks.
+
+These pooled associations may reflect site differences, selective availability, and extreme areas. They do not establish causation or show which characteristics predict energy consumption. Even within one use category, buildings differ substantially in size and metadata coverage.
+CELL 25 ### Feature Engineering & Preprocessing
+CELL 26 #creating a flag attribute for missing values, 1 if missing, 0 if not
+buildings_df['missing_floor_count_flag'] = buildings_df['floor_count'].isnull().astype(int)
+buildings_df.head(5)
+OUT 26    site_id  building_id primary_use  square_feet  year_built  floor_count  \
+0        0            0   Education         7432        2008         <NA>   
+1        0            1   Education         2720        2004         <NA>   
+2        0            2   Education         5376        1991         <NA>   
+3        0            3   Education        23685        2002         <NA>   
+4        0            4   Education       116607        1975         <NA>   
+
+   missing_floor_count_flag  
+0                         1  
+1                         1  
+2                         1  
+3                         1  
+4                         1  
+CELL 27 #dividing square feet into 5 categories (group by doesn't work with continuous values)
+buildings_df['sqft_bin'] = pd.qcut(
+    buildings_df['square_feet'],
+    q=5,
+    duplicates='drop'
+)
+
+#imputing floor count using square_feet and site_id
+buildings_df['floor_count'] = buildings_df['floor_count'].fillna(
+    buildings_df.groupby(
+        ['site_id', 'sqft_bin'], observed=True
+    )['floor_count'].transform('median')
+)
+
+#in case any of the previous group had all null values
+buildings_df['floor_count'] = buildings_df['floor_count'].fillna(
+    buildings_df.groupby('sqft_bin', observed=True)['floor_count']
+            .transform('median')
+)
+
+#in case any of the previous group had all null values
+buildings_df['floor_count'] = buildings_df['floor_count'].fillna(
+    buildings_df['floor_count'].median()
+)
+
+buildings_df = buildings_df.drop(columns=['sqft_bin'])
+
+#rounding floor counts
+buildings_df['floor_count'] = buildings_df['floor_count'].round().astype(int)
+
+buildings_df.head(10)
+OUT 27     site_id  building_id primary_use  square_feet  year_built  floor_count  \
+0         0            0   Education         7432        2008            2   
+1         0            1   Education         2720        2004            2   
+2         0            2   Education         5376        1991            2   
+3         0            3   Education        23685        2002            2   
+4         0            4   Education       116607        1975            5   
+5         0            5   Education         8000        2000            2   
+7         0            7   Education       121074        1989            5   
+8         0            8   Education        60809        2003            5   
+11        0           11   Education        49073        1968            5   
+13        0           13   Education        99380        2000            5   
+
+    missing_floor_count_flag  
+0                          1  
+1                          1  
+2                          1  
+3                          1  
+4                          1  
+5                          1  
+7                          1  
+8                          1  
+11                         1  
+13                         1  
+CELL 28 # Imputing year_built using primary_use + site_id
+buildings_df['year_built'] = buildings_df['year_built'].fillna(
+    buildings_df.groupby('primary_use', observed=True)['year_built']
+            .transform('median')
+)
+
+# In case primary_use had any null values, using the overall median
+buildings_df['year_built'] = buildings_df['year_built'].fillna(
+    buildings_df['year_built'].median()
+)
+CELL 29 buildings_df.isnull().sum()
+OUT 29 site_id                     0
+building_id                 0
+primary_use                 0
+square_feet                 0
+year_built                  0
+floor_count                 0
+missing_floor_count_flag    0
+dtype: int64
+CELL 30 ### 4.4.5 Feature Engineering and Preprocessing
+
+Keep `buildings_df` unchanged and create a separate processed table. Add log area and flags for missing years and floors. For a simple baseline, fill missing years and floors with learned medians and one-hot encode `primary_use` with sklearn, retaining the existing preprocessing code.
+
+Because this subset contains only Education buildings, the encoder produces one constant column, `primary_use_Education`, equal to 1. It cannot distinguish buildings or add predictive information within this subset; it can be omitted from model inputs later. `handle_unknown='ignore'` is retained, but this analysis and demonstration fit cover Education only.
+
+The function takes already-fitted preprocessing objects so the same statistics and category columns can be reused. The full-subset fit below is an **exploratory demonstration**, not a validation-ready fit. Before evaluating a model, fit the imputer and encoder only on metadata belonging to Education buildings in the training split, then reuse them for validation and test. Imputed values are estimates, not recovered measurements. No scaling is applied here; that choice depends on the later model.
+CELL 31 # def preprocess_buildings(df, imputer, encoder):
+#     df = df.copy()
+#     fill_cols = ['year_built', 'floor_count']
+
+#     # Preserve which values were originally unavailable.
+#     df['year_built_was_missing'] = df['year_built'].isna().astype(int)
+#     df['floor_count_was_missing'] = df['floor_count'].isna().astype(int)
+#     df['year_built_after_2016'] = df['year_built'].gt(2016).astype(int)
+#     df['square_feet_log'] = np.log1p(df['square_feet'])
+
+#     # Reuse fitted statistics; do not learn from the input being transformed.
+#     df[fill_cols] = imputer.transform(df[fill_cols])
+#     encoded_use = pd.DataFrame(
+#         encoder.transform(df[['primary_use']]),
+#         columns=encoder.get_feature_names_out(['primary_use']),
+#         index=df.index
+#     )
+#     return pd.concat([df.drop(columns='primary_use'), encoded_use], axis=1)
+CELL 32 # # Demonstration fit on this metadata table; refit within training folds for modeling.
+# fill_cols = ['year_built', 'floor_count']
+# building_imputer = SimpleImputer(strategy='median', keep_empty_features=True)
+# use_encoder = OneHotEncoder(handle_unknown='ignore', sparse_output=False, dtype=np.int8)
+
+# building_imputer.fit(buildings_df[fill_cols])
+# use_encoder.fit(buildings_df[['primary_use']])
+# buildings_processed = preprocess_buildings(buildings_df, building_imputer, use_encoder)
+
+# print('Median fill values:', dict(zip(fill_cols, building_imputer.statistics_)))
+# print('Processed shape:', buildings_processed.shape)
+# buildings_processed.head()
+CELL 33 # buildings_processed.isna().sum()
+CELL 34 **Interpretation:** The demonstration fills missing construction years with 1966 and floor counts with 4. The resulting table has 549 rows and 10 columns, including one constant Education indicator, with no nulls. This completeness is a result of our assumptions and does not remove the underlying uncertainty.
+
+`site_id` and `building_id` remain intact for joining. Treat site as categorical in the eventual model; a numeric site code does not represent distance or rank. Choose whether building ID is a model input based on whether predictions concern known or unseen buildings. Avoid feeding both raw area and log area into a model without checking whether both are useful. Building age can be derived after merging from the observation year and construction year; review building 363's 2017 record first and retain the original missing-year flag.
+CELL 35 ### 4.4.6 Validation and Merge Preparation
+CELL 36 # # Check row/key preservation, observed values, and missingness indicators.
+# assert len(buildings_processed) == len(buildings_df)
+# assert buildings_processed['building_id'].is_unique
+# pd.testing.assert_frame_equal(
+#     buildings_processed[['building_id', 'site_id', 'square_feet']],
+#     buildings_df[['building_id', 'site_id', 'square_feet']]
+# )
+# for column in fill_cols:
+#     observed = buildings_df[column].notna()
+#     np.testing.assert_allclose(
+#         buildings_processed.loc[observed, column], buildings_df.loc[observed, column]
+#     )
+#     assert buildings_processed[column + '_was_missing'].sum() == buildings_df[column].isna().sum()
+# encoded_cols = use_encoder.get_feature_names_out(['primary_use'])
+# assert buildings_processed[encoded_cols].sum(axis=1).eq(1).all()
+# assert not buildings_processed.isna().any().any()
+# print('Checks passed: rows, keys, observed values, and encoding preserved.')
+CELL 37 For this Education-only project, first select energy rows whose `building_id` appears in `buildings_df['building_id']`, and record how many rows were retained. Apply the same Education selection to train and test. Joining the full energy table to Education metadata with a left join would retain non-Education rows with missing metadata.
+
+Join the selected energy rows to metadata on `building_id` with `how='left'` and `validate='many_to_one'`. Check the merge indicator for unmatched buildings and assert that the **selected** energy-row count is unchanged. Separately check any original energy IDs absent from the full source metadata, since their primary use cannot be established. Then join weather using `site_id` and `timestamp`, again validating many-to-one matching and checking coverage.
+
+The checks above establish metadata-key uniqueness only; the full energy/weather joins are not performed here. This static table has no sampling interval or time series to decompose. After merging, study area, site, and other characteristics against energy readings separately by meter type, and evaluate candidate features under the chosen chronological validation split. Education is a broad use label: operating schedules and holiday effects must be checked against the actual readings rather than assumed from this metadata.
+CELL 38 # buildings_processed.info()
+CELL 39 # buildings_processed
+CELL 40 ### 4.4.7 Key Findings and Next Steps
+
+- **Structure:** 549 unique Education buildings across 15 sites. Building keys are complete and unique; site 8 is absent from this subset.
+- **Missing values:** Construction year is 40.62% missing and floor count is 68.67% missing, with strong site differences. Preserve missingness indicators and evaluate whether these columns help.
+- **Distributions:** Building area is right-skewed; median area is 79,700 square feet. Log area is a candidate feature, and large observations remain unchanged.
+- **Representation:** Site 3 has 92 buildings and site 11 has 5. Unequal group sizes and metadata coverage limit site comparisons.
+- **Relationships:** Area and floor count correlate at about 0.62 among 172 observed pairs. This is not evidence of an energy relationship.
+- **Quality:** Building 363 has a construction year of 2017 despite a 2016 training period. Confirm its meaning before deriving age.
+- **Preprocessing:** Median fills of 1966 and 4, missingness flags, log area, and the existing sklearn encoder produce a complete demonstration table. The Education indicator is constant. Refit learned transformations within training splits and reuse them unchanged on validation/test.
+- **Next steps:** Filter energy records to Education buildings, validate merge coverage, examine energy relationships by meter, and compare feature choices through chronological validation. No model performance has been measured in this notebook.
+CELL 41 from pathlib import Path
+
+# Specify the output folder
+# output_folder = Path(r"C:\Users\PC\Documents\data_processed\basic-processing")
+
+output_folder = Path(r"C:\Users\TALAL ALOTHMAN\Documents\processed_data\basic-processing")
+
+
+# Create the folder if it does not exist
+output_folder.mkdir(parents=True, exist_ok=True)
+
+# Save building data processed 
+buildings_df.to_csv(
+    output_folder / 'buildings_processed.csv',
+    index=False
+)
+
+print('all datasets have been saved successfully.')
+OUT 41 all datasets have been saved successfully.
+

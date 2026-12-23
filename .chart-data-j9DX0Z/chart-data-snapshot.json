@@ -1,0 +1,117 @@
+{
+  "conversion": "chart_data_snapshot",
+  "converted_chart_count": 10,
+  "converted_charts": [
+    {
+      "chart_part": "ppt/slides/charts/chart1.xml",
+      "owner_slide": 2,
+      "point_count": 48,
+      "series_count": 2,
+      "source_note": "2016 train_merged.parquet. Median electricity by hour and weekend flag, excluding site 0.",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-001.xlsx"
+    },
+    {
+      "chart_part": "ppt/slides/charts/chart2.xml",
+      "owner_slide": 5,
+      "point_count": 17,
+      "series_count": 1,
+      "source_note": "First LSTM training period. Histogram of log(1 + reading), bin width 1, thousands of observations.",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-002.xlsx"
+    },
+    {
+      "chart_part": "ppt/slides/charts/chart3.xml",
+      "owner_slide": 8,
+      "point_count": 2,
+      "series_count": 1,
+      "source_note": "XGBoost three-fold means from xgboost_cv_results.csv, first and selected trials.",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-003.xlsx"
+    },
+    {
+      "chart_part": "ppt/slides/charts/chart4.xml",
+      "owner_slide": 8,
+      "point_count": 4,
+      "series_count": 1,
+      "source_note": "XGBoost fitted model, native feature importance, four leading features.",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-004.xlsx"
+    },
+    {
+      "chart_part": "ppt/slides/charts/chart5.xml",
+      "owner_slide": 10,
+      "point_count": 2,
+      "series_count": 1,
+      "source_note": "LightGBM three-fold means from lightgbm_cv_results.csv, first and selected trials.",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-005.xlsx"
+    },
+    {
+      "chart_part": "ppt/slides/charts/chart6.xml",
+      "owner_slide": 10,
+      "point_count": 4,
+      "series_count": 1,
+      "source_note": "LightGBM fitted model, native feature importance, four leading features.",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-006.xlsx"
+    },
+    {
+      "chart_part": "ppt/slides/charts/chart7.xml",
+      "owner_slide": 12,
+      "point_count": 2,
+      "series_count": 1,
+      "source_note": "LSTM three-fold means from model_comparison.csv",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-007.xlsx"
+    },
+    {
+      "chart_part": "ppt/slides/charts/chart8.xml",
+      "owner_slide": 12,
+      "point_count": 18,
+      "series_count": 2,
+      "source_note": "lstm_results/fold_1_Optuna.csv, epoch 1 to 9.",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-008.xlsx"
+    },
+    {
+      "chart_part": "ppt/slides/charts/chart9.xml",
+      "owner_slide": 13,
+      "point_count": 3,
+      "series_count": 1,
+      "source_note": "Matched holdout, lstm_results/matched_holdout.csv. Lower RMSLE is better.",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-009.xlsx"
+    },
+    {
+      "chart_part": "ppt/slides/charts/chart10.xml",
+      "owner_slide": 14,
+      "point_count": 48,
+      "series_count": 2,
+      "source_note": "tree_model_holdout_predictions.parquet. Building 1232, chilled water, 27 December 2016.",
+      "workbook_part": "ppt/embeddings/chart-data-snapshot-010.xlsx"
+    }
+  ],
+  "detected_chart_owner_slides": [
+    2,
+    5,
+    8,
+    10,
+    12,
+    13,
+    14
+  ],
+  "experimental": true,
+  "input_sha256": "89990cd868de7eff47923d6fc17e35f2b3e425d63997395677d7fd6c6d1f1f6a",
+  "new_formulas_describe_snapshot_only": true,
+  "output_bytes": 2710083,
+  "output_sha256": "af60c54b1427e786898971056310e4bca45f11a86c97c66849e3fd6b55f609de",
+  "portable_chart_validation_passed": true,
+  "portable_validated_owner_slides": [
+    2,
+    5,
+    8,
+    10,
+    12,
+    13,
+    14
+  ],
+  "preserved_existing_workbook_chart_count": 0,
+  "preserved_existing_workbook_charts": [],
+  "schema_version": "experimental.literal-chart-workbook-snapshot.v1",
+  "source_formula_required_slides": [],
+  "source_formulas_preserved": false,
+  "source_workbook_preserved": false,
+  "source_workbook_required_slides": []
+}

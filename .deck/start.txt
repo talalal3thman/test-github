@@ -1,0 +1,79 @@
+﻿import {Presentation,PresentationFile,FileBlob} from 'file:///C:/Users/PC/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/@oai/artifact-tool/dist/artifact_tool.mjs'
+import {defineLayoutSlot,fillLayoutSlot,addSlideNumber} from 'file:///C:/Users/PC/.codex/plugins/cache/openai-primary-runtime/presentations/26.1221.11919/skills/presentations/container_tools/native_layout_slots.mjs'
+import {makeSpeakerNotesParagraphs,finalizePresentation,applyPresentationChartFont} from 'file:///C:/Users/PC/.codex/plugins/cache/openai-primary-runtime/presentations/26.1221.11919/skills/presentations/container_tools/artifact_tool_utils.mjs'
+import fs from 'node:fs';import path from 'node:path'
+const json=f=>JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''))
+const [hours,actual,pred,hist,loss]=json('data.json'),profile=json('profiles.json'),P=Presentation.create({slideSize:{width:1280,height:720}}),N='#112F42',T='#007963',X='#225CC5',V='#7643B6',R='#CB2333',G='#496372',W='#FFFFFF',pale='#E4F5F0',F='Arial',fontPolicy={basis:'design',families:[F]},none={style:'solid',fill:'none',width:0}
+let s,src=[],notes=fs.readFileSync('notes.txt','utf8').trim().split(/\r?\n/),i=0
+const pos=(left,top,width,height)=>({left,top,width,height}),style=(pt,color=N,bold=false,alignment='left')=>({fontSize:pt*4/3,typeface:F,color,bold,alignment,verticalAlignment:'middle',autoFit:'none',wrap:'square',insets:{left:0,right:0,top:0,bottom:0}})
+let master=P.masters.add('Campus'),layout=P.layouts.add('Research');layout.setParentLayoutId(master.id)
+let title=defineLayoutSlot(layout,{name:'Title',type:'title',index:0,position:pos(56,61,1170,63),style:style(30,N,true)})
+addSlideNumber(master,{position:pos(1160,662,62,30),style:style(12,G,true,'right')})
+function box(str,x,y,w,h,pt=17,c=N,b=false,align='left',fill='none',name='Text',geo='textbox'){
+let o=s.shapes.add({name,geometry:geo,position:pos(x,y,w,h),fill,line:none});if(str){o.text=str;o.text.style=style(pt,c,b,align)}return o}
+const label=(str,x,y,w,c=N)=>box(str,x,y,w,34,15,c,true),node=(str,x,y,w,h=70,c=N,bg=pale,pt=15)=>box(str,x,y,w,h,pt,c,true,'center',bg,'Diagram node','rect')
+function link(a,b,color=G,fromSide='right',toSide='left',arrow=true){return s.shapes.connect(a,b,{kind:'straight',fromSide,toSide,line:{style:'solid',fill:color,width:2.5},...(arrow?{tail:{type:'triangle',width:'med',length:'med'}}:{})})}
+function pic(f,x,y,w,h,alt){s.images.add({blob:fs.readFileSync(f+'.png'),contentType:'image/png',position:pos(x,y,w,h),alt,fit:'contain'})}
+function slide(section,t,source,color=T){
+s=P.slides.add(t?{layoutId:layout.id}:{});s.background.fill=W
+let [time,obj,talk,read,find,qa,trans,ref]=notes[i++].split('~')
+s.speakerNotes.text=makeSpeakerNotesParagraphs({cues:['Objective ('+time+'). '+obj,'Suggested delivery. '+talk,'Guide the audience. '+read,'Key finding. '+find,'Transition. '+trans,'Q&A preparation only. '+qa],sources:[ref]})
+if(!t)return
+box(section,56,24,1070,30,13,color,true);fillLayoutSlot(s,title,t)
+box(source,56,664,1098,25,10.5,G)
+}
+function table(rows,x,y,widths,rh,col=N,highlight=-1,sz=14){
+let t=s.tables.add({rows:rows.length,columns:widths.length,left:x,top:y,width:widths.reduce((a,b)=>a+b),height:rh*rows.length,columnWidths:widths,values:rows})
+t.styleOptions={headerRow:false,bandedRows:false};t.borders.assign({style:'solid',fill:W,width:1})
+rows.forEach((row,r)=>{t.rows[r].height=rh;row.forEach((v,j)=>{let c=t.getCell(r,j);c.fill=!r?col:r===highlight?'#CDEFE4':r%2?'#EDF3F6':'#F7FAFB';c.anchor='center';c.margins={left:11,right:11,top:3,bottom:3};c.text.style=style(sz,!r?W:r===highlight?T:N,!r||r===highlight,j&&x!==56||j&&widths.length>2?'right':'left')})});return t}
+function chart(type,x,y,w,h,cats,series,source,max,fmt,colors,dir='bar',gap=55){
+let line=type==='line',ts={typeface:F,fontSize:16,fill:N},ch=s.charts.add(type,{position:pos(x,y,w,h),categories:cats,series:series.map(([name,values,c])=>({name,values:values.map(x=>+x.toFixed(9)),fill:c,...(line?{line:{style:'solid',fill:c,width:4},smooth:false}:{}),...(colors?{points:colors.map((fill,idx)=>({idx,fill}))}:{})})),hasLegend:line,...(line?{legend:{position:'bottom',textStyle:ts}}:{barOptions:{direction:dir,grouping:'clustered',gapWidth:gap}}),xAxis:{textStyle:ts},yAxis:{min:0,max,textStyle:ts,majorGridlines:{style:'solid',fill:'#DCE6EB',width:1},...(fmt?{tickLabelPosition:'none'}:{})},...(fmt?{dataLabels:{showValue:true,position:'outEnd',numberFormatCode:fmt,numberFormatSourceLinked:false,textStyle:{...ts,bold:true}}}:{})})
+applyPresentationChartFont(ch,{fontFamily:F});src.push(source);return ch}
+const flow=(a,c)=>a.forEach((o,i)=>{if(i)link(a[i-1],o,c)})
+function pair(x,y,w,h,b,c=T){label(h,x,y,w,c);box(b,x,y+41,w,78,17,N)}
+slide()
+pic('ga',56,47,77,78,'General Assembly')
+pic('cover',601,19,675,675,'Illustration of a campus with rooftop cooling equipment and a demand curve')
+box('Data Science Capstone Project',56,169,550,49,19,T,true)
+box('Energy Consumption\nPrediction for\nEducational Buildings',54,224,570,221,38,N,true,'left','none','Title')
+box('Talal Al Othman',56,524,530,54,24,N,true)
+box('General Assembly     /     DSBPT4',56,585,530,38,15,G)
+slide('INTRODUCTION','Campus electricity use rises on weekday mornings','ASHRAE Great Energy Predictor III, 2016 education meters. Site 0 electricity uses a different unit and is excluded here.')
+label('Median electricity use by hour of day (kWh)',56,163,740)
+chart('line',50,221,711,366,hours,[['Weekday',profile[0][0],T],['Weekend',profile[0][1],'#DC6943']],'2016 train_merged.parquet. Median electricity by hour and weekend flag, excluding site 0.',150)
+box('129.7 kWh',806,187,410,76,36,T,true)
+box('Weekday noon median, compared with 84.4 kWh on weekends.',807,270,409,92,18)
+box('Weather, building size and class schedules can all affect demand.',807,384,412,95,17)
+box('An hourly estimate helps staff identify unusual use and review potential costs.',807,502,412,110,17)
+slide('PROBLEM AND AIM','What should one building use in a given hour?','Study scope and operational assumptions from the capstone technical report, sections 3 and 6.')
+box('The problem',56,177,510,54,25,R,true)
+box('A campus total can hide a sudden change in one building’s cooling or heating demand.',56,245,496,165,23)
+box('The project aim',636,177,570,54,25,T,true)
+box('Compare three models that estimate one hourly reading for each building and meter.',636,245,545,165,23)
+flow([node('Building, meter\nand time',56,480,249),node('Weather and\navailable history',357,480,252),node('Expected\nmeter reading',661,480,244,70,W,T),node('Facilities review of\nunusual readings',957,480,265)],T)
+box('The study uses weather from the target hour. Advance forecasts would need weather predictions.',56,590,1168,48,16,G)
+slide('DATA SUMMARY','The education subset covers 8.17 million readings in 2016','ASHRAE Great Energy Predictor III. The 2017–2018 competition test data have no observed target.')
+;[['8,165,504','observations'],['549','education buildings'],['15','sites'],['959','building and meter pairs']].forEach(([a,b],i)=>{let x=[56,403,716,914][i];box(a,x,150,300,72,34,T,true);box(b,x,226,314,38,16)})
+let a=node('Building metadata\nArea, year and floors',56,330,300,92),b=node('Meter readings\nBuilding, meter and hour',475,330,327,92,W,N),c=node('Site weather\nTemperature, wind and rain',916,330,306,92)
+link(a,b);link(c,b,G,'left','right');box('Building ID',300,278,225,39,14,G,true,'center');box('Site ID and hour',730,278,252,39,14,G,true,'center')
+;[['Meters','Electricity, chilled water, steam and hot water'],['Time features','Hour, weekday, season and business hours'],['Target','Hourly meter reading in kWh or equivalent. Site 0 reports electricity in kBTU.']].forEach(([m,d],j)=>{box(m,56,465+j*58,195,45,17,T,true);box(d,260,465+j*58,965,45,17)})
+slide('EXPLORATORY ANALYSIS','Large readings and gaps shaped data preparation','Distribution from 3,724,516 training rows, 1 January to 18 June 2016. Zero and sequence counts cover all of 2016.')
+label('Readings per log interval (thousands)',56,164,650)
+chart('bar',50,223,655,318,hist.slice(0,17).map((_,i)=>String(i)),[['Thousands of readings',hist.slice(0,17).map(v=>v/1000),T]],'First LSTM training period. Histogram of log(1 + reading), bin width 1, thousands of observations.',900,null,null,'column',12)
+box('Lower edge of each log(1 + reading) interval',56,555,655,40,14,G,false,'center')
+pair(755,151,460,'Skewness fell from 45.53 to −0.33','The log transform compresses extreme readings while keeping zeros.')
+pair(755,319,460,'790,418 measured zeros','The analysis kept these readings. Missing hours stayed empty.')
+pair(755,485,460,'149,969 ineligible hours','Each gap restarts the 24-hour LSTM window.')
+slide('MODELING APPROACH','How the models learned from earlier months','RMSLE means root mean squared logarithmic error. Each validation fold trains on earlier observations only.')
+label('Shared preparation',56,150,440)
+flow(['Join meter, building\nand weather data','Fill weather gaps\nand flag missing data','Add calendar fields\nand log the target','Split by date before\nmodel tuning'].map((v,j)=>node(v,56+j*300,202,265,80)),T)
+label('January–October 2016 development',56,319,685)
+label('November–December holdout',868,319,358)
+;[['XGBoost',X,'37 inputs with meter history','3 × 30 days'],['LightGBM',T,'37 inputs with meter history','3 × 30 days'],['LSTM',V,'Scaled 24-hour sequences','3 × 45 days']].forEach(([m,c,d,f],j)=>{let y=370+58*j;box(m,56,y,156,46,17,c,true);box(d,222,y,365,46,16);box(f,608,y,164,46,16,c,true)})
+box('Use expanding time-series cross-validation, then refit each model.',56,549,765,40,15,G)
+box('Match predictions by building, meter and hour.',868,370,350,90,18)
+box('Compare RMSLE',868,483,353,44,19,T,true)
+box('Lower scores mean smaller errors on the log scale.',868,532,350,82,16)
+box('The log scale reduces the influence of unusually large readings.',56,600,787,39,15,N,true)
+
+

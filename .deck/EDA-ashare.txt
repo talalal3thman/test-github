@@ -1,0 +1,1851 @@
+CELL 0 # ASHRAE - Building Energy Consumption Prediction
+*Talal Al Othman - DSBPT4* 
+
+CELL 1 Download the six competition CSVs with KaggleHub and load them into pandas. If Kaggle requests authentication, run `kagglehub.login()` and accept the competition rules on Kaggle before retrying.
+CELL 2 # 0 Introduction
+CELL 3 The ASHRAE Great Energy Predictor III dataset was introduced through a Kaggle competition focused on predicting building energy consumption using historical meter readings, building characteristics, and weather conditions. The dataset contains hourly energy consumption records from 1,449 buildings across 16 sites over a three-year period from 2016 to 2018. It covers four types of energy meters: electricity, chilled water, steam, and hot water. The project aims to develop a reliable machine learning model that supports efficient energy management, cost estimation, and the evaluation of building energy performance.
+CELL 4 ## 0.1 Import Libraries
+CELL 5 import pandas as pd
+from pathlib import Path
+import seaborn as sns
+import matplotlib.pyplot as plt
+import numpy as np
+CELL 6 ## 0.2 Load Datasets
+CELL 7 # if u r working from google colab
+
+# # Import datasets
+# building_metadata = pd.read_csv("/content/building_metadata.csv")
+# sample_submission = pd.read_csv("/content/sample_submission.csv")
+# test = pd.read_csv("/content/test.csv")
+# train = pd.read_csv("/content/train.csv")
+# weather_test = pd.read_csv("/content/weather_test.csv")
+# weather_train = pd.read_csv("/content/weather_train.csv")
+
+# train.head()
+CELL 8 # if u r working from VS Code
+
+# Define dataset directory 
+
+# when u r using ur PC 
+path = Path(r"C:\Users\PC\iCloudDrive\GA\ashare-energy-prediction-dataset")
+
+# when u r using  ur laptop
+# path = Path(r"C:\Users\TALAL ALOTHMAN\iCloudDrive\GA\ashare-energy-prediction-dataset")
+
+# Import datasets
+building_metadata = pd.read_csv(path / "building_metadata.csv")
+sample_submission = pd.read_csv(path / "sample_submission.csv")
+test = pd.read_csv(path / "test.csv")
+train = pd.read_csv(path / "train.csv")
+weather_test = pd.read_csv(path / "weather_test.csv")
+weather_train = pd.read_csv(path / "weather_train.csv")
+
+train.head()
+OUT 8    building_id  meter            timestamp  meter_reading
+0            0      0  2016-01-01 00:00:00            0.0
+1            1      0  2016-01-01 00:00:00            0.0
+2            2      0  2016-01-01 00:00:00            0.0
+3            3      0  2016-01-01 00:00:00            0.0
+4            4      0  2016-01-01 00:00:00            0.0
+CELL 9 ### Convert the `['timestamp']` into datetime & Merge the datasets
+CELL 10 # Convert timestamps
+train['timestamp'] = pd.to_datetime(train['timestamp'])
+weather_train['timestamp'] = pd.to_datetime(weather_train['timestamp'])
+
+test['timestamp'] = pd.to_datetime(test['timestamp'])
+weather_test['timestamp'] = pd.to_datetime(weather_test['timestamp'])
+
+building_metadata['year_built'] = building_metadata['year_built'].astype('Int64')
+
+# Check
+print(train['timestamp'].dtypes)
+print(weather_train['timestamp'].dtypes)
+
+print(test['timestamp'].dtypes)
+print(weather_test['timestamp'].dtypes)
+OUT 10 datetime64[us]
+datetime64[us]
+datetime64[us]
+datetime64[us]
+
+CELL 11 # Merge training datasets
+df = (
+    train
+    .merge(building_metadata,
+           on='building_id',
+           how='left',
+           validate='many_to_one')
+    .merge(weather_train,
+           on=['site_id', 'timestamp'],
+           how='left',
+           validate='many_to_one')
+)
+
+print(df.shape)
+df.head()
+OUT 11 (20216100, 16)
+
+OUT 11    building_id  meter  timestamp  meter_reading  site_id primary_use  \
+0            0      0 2016-01-01            0.0        0   Education   
+1            1      0 2016-01-01            0.0        0   Education   
+2            2      0 2016-01-01            0.0        0   Education   
+3            3      0 2016-01-01            0.0        0   Education   
+4            4      0 2016-01-01            0.0        0   Education   
+
+   square_feet  year_built  floor_count  air_temperature  cloud_coverage  \
+0         7432        2008          NaN             25.0             6.0   
+1         2720        2004          NaN             25.0             6.0   
+2         5376        1991          NaN             25.0             6.0   
+3        23685        2002          NaN             25.0             6.0   
+4       116607        1975          NaN             25.0             6.0   
+
+   dew_temperature  precip_depth_1_hr  sea_level_pressure  wind_direction  \
+0             20.0                NaN              1019.7             0.0   
+1             20.0                NaN              1019.7             0.0   
+2             20.0                NaN              1019.7             0.0   
+3             20.0                NaN              1019.7             0.0   
+4             20.0                NaN              1019.7             0.0   
+
+   wind_speed  
+0         0.0  
+1         0.0  
+2         0.0  
+3         0.0  
+4         0.0  
+CELL 12 # Merge test datasets
+df_test = (
+    test
+    .merge(building_metadata,
+           on='building_id',
+           how='left',
+           validate='many_to_one')
+    .merge(weather_test,
+           on=['site_id', 'timestamp'],
+           how='left',
+           validate='many_to_one')
+)
+
+print(df_test.shape)
+df_test.head()
+OUT 12 (41697600, 16)
+
+OUT 12    row_id  building_id  meter  timestamp  site_id primary_use  square_feet  \
+0       0            0      0 2017-01-01        0   Education         7432   
+1       1            1      0 2017-01-01        0   Education         2720   
+2       2            2      0 2017-01-01        0   Education         5376   
+3       3            3      0 2017-01-01        0   Education        23685   
+4       4            4      0 2017-01-01        0   Education       116607   
+
+   year_built  floor_count  air_temperature  cloud_coverage  dew_temperature  \
+0        2008          NaN             17.8             4.0             11.7   
+1        2004          NaN             17.8             4.0             11.7   
+2        1991          NaN             17.8             4.0             11.7   
+3        2002          NaN             17.8             4.0             11.7   
+4        1975          NaN             17.8             4.0             11.7   
+
+   precip_depth_1_hr  sea_level_pressure  wind_direction  wind_speed  
+0                NaN              1021.4           100.0         3.6  
+1                NaN              1021.4           100.0         3.6  
+2                NaN              1021.4           100.0         3.6  
+3                NaN              1021.4           100.0         3.6  
+4                NaN              1021.4           100.0         3.6  
+CELL 13 # 1. Problem Definition
+
+## 1.1 Problem Statement
+
+Building energy consumption varies according to building characteristics,
+weather conditions, and operational patterns. These variations make it
+difficult to accurately estimate energy demand and operating costs,
+limiting effective energy planning and management.
+
+## 1.2 Project Objectives
+
+- Identify the key factors influencing building energy consumption.
+- Analyze consumption patterns across buildings, meter types, and time periods.
+- Develop machine learning models to predict hourly energy consumption
+  for each building–meter combination.
+- Evaluate and compare model performance to select the best-performing model.
+
+**Note 1: Why hourly prediction?**
+
+Hourly predictions capture short-term variations in energy consumption
+caused by occupancy, operating schedules, weather conditions, and special
+events, which daily or monthly predictions may overlook. They also support
+peak demand management and energy cost optimization. Furthermore, hourly
+predictions can be aggregated into daily, weekly, or monthly estimates
+when required.
+
+**Note 2: Why predict per building–meter combination?**
+
+Although all meter readings can be expressed in a common energy unit
+(kWh or equivalent), electricity, chilled water, steam, and hot water
+serve different purposes and exhibit different consumption patterns.
+
+Predicting each meter separately preserves these patterns, enables
+meter-specific energy management, and supports more accurate cost
+estimation since energy tariffs may differ between meter types.
+Individual predictions can subsequently be aggregated when appropriate.
+
+## 1.3 Target Audience & Use Cases
+
+- **Building Owners:** Energy budgeting and operational cost planning.
+- **Facility Managers:** Demand planning and operational optimization.
+- **Energy Engineers and Consultants:** Energy performance assessment
+  and identification of energy-saving opportunities.
+- **Investors:** Assessment of energy efficiency investments.
+
+## 1.4 Final Outcome
+
+A user-friendly web application that predicts hourly energy consumption
+based on building characteristics, weather conditions, meter type,
+and temporal information.
+
+## 1.5 Success Criteria
+
+- Achieve an RMSLE of 0.50 or lower on unseen validation data.
+- Outperform a baseline prediction model.
+- Demonstrate reliable predictive performance across all four meter types.
+- Apply chronological validation to prevent temporal data leakage.
+- Deliver a functional web application.
+
+**Note 1: Why RMSLE?**
+
+Root Mean Squared Logarithmic Error (RMSLE) is selected because energy
+consumption varies significantly across buildings and meter types.
+By evaluating errors on a logarithmic scale, RMSLE emphasizes relative
+prediction errors rather than absolute differences, reducing the
+dominance of high-consumption buildings in model evaluation.
+
+It also accommodates zero consumption values through the log(1 + x)
+transformation and is the official evaluation metric of the ASHRAE
+Great Energy Predictor III competition.
+
+**Note 2: Performance Threshold**
+
+The RMSLE threshold of 0.50 is a proposed project target rather than
+an official competition requirement. It may be revised based on
+baseline model performance.
+CELL 14 # 2. Data Dictionary
+CELL 15 | Dataset | Column Name | Data Type | Description |
+|---|---|---|---|
+| `train.csv` / `test.csv` | `building_id` | Integer | Unique building identifier used to link records with the building metadata. |
+| `train.csv` / `test.csv` | `meter` | Integer | Energy meter type: 0 = Electricity, 1 = Chilled Water, 2 = Steam, 3 = Hot Water. |
+| `train.csv` / `test.csv` | `timestamp` | Datetime | Date and time associated with the energy measurement. |
+| `train.csv` | `meter_reading` | Float | Energy consumption measured in kWh or equivalent. Represents the target variable. |
+| `test.csv` | `row_id` | Integer | Unique row identifier used to match predictions with the submission file. |
+| `building_metadata.csv` | `site_id` | Integer | Site identifier used to link building metadata with weather observations. |
+| `building_metadata.csv` | `building_id` | Integer | Unique identifier assigned to each building. |
+| `building_metadata.csv` | `primary_use` | String | Main activity or purpose of the building according to ENERGY STAR property classifications. |
+| `building_metadata.csv` | `square_feet` | Integer | Total building floor area in square feet (ft²). |
+| `building_metadata.csv` | `year_built` | Float | Year in which the building was opened. |
+| `building_metadata.csv` | `floor_count` | Float | Total number of floors in the building. |
+| `weather_train.csv` / `weather_test.csv` | `site_id` | Integer | Identifier of the site associated with the weather observations. |
+| `weather_train.csv` / `weather_test.csv` | `timestamp` | Datetime | Date and time of the weather observation. |
+| `weather_train.csv` / `weather_test.csv` | `air_temperature` | Float | Outdoor air temperature in degrees Celsius (°C). |
+| `weather_train.csv` / `weather_test.csv` | `cloud_coverage` | Float | Fraction of the sky covered by clouds, expressed in oktas (0–8). |
+| `weather_train.csv` / `weather_test.csv` | `dew_temperature` | Float | Dew point temperature in degrees Celsius (°C). |
+| `weather_train.csv` / `weather_test.csv` | `precip_depth_1_hr` | Float | Precipitation accumulated over one hour, measured in millimeters (mm). |
+| `weather_train.csv` / `weather_test.csv` | `sea_level_pressure` | Float | Atmospheric pressure at mean sea level, measured in hectopascals (hPa) or millibars (mbar). |
+| `weather_train.csv` / `weather_test.csv` | `wind_direction` | Float | Wind compass direction expressed in degrees (0–360°). |
+| `weather_train.csv` / `weather_test.csv` | `wind_speed` | Float | Wind velocity measured in meters per second (m/s). |
+| `sample_submission.csv` | `row_id` | Integer | Unique identifier corresponding to each record in the testing dataset. |
+| `sample_submission.csv` | `meter_reading` | Float | Predicted energy consumption generated by the model. |
+
+**Notes:**
+
+- The training and testing datasets share the same input columns, except that `meter_reading` is exclusive to the training dataset and `row_id` is exclusive to the testing dataset.
+- Both weather datasets have identical structures but cover different time periods.
+- Not every building is equipped with all four meter types.
+- Electricity meter readings for `site_id = 0` are recorded in kBTU rather than kWh.
+- Weather observations are collected from meteorological stations located near the corresponding sites.
+
+**Source:** [ASHRAE – Great Energy Predictor III: Dataset Description](https://www.kaggle.com/competitions/ashrae-energy-prediction/data)
+CELL 16 # 3. Data Overview
+CELL 17 df.info()
+
+# the columns cloud_coverage and flour_count should be integers 
+OUT 17 <class 'pandas.DataFrame'>
+RangeIndex: 20216100 entries, 0 to 20216099
+Data columns (total 16 columns):
+ #   Column              Dtype         
+---  ------              -----         
+ 0   building_id         int64         
+ 1   meter               int64         
+ 2   timestamp           datetime64[us]
+ 3   meter_reading       float64       
+ 4   site_id             int64         
+ 5   primary_use         str           
+ 6   square_feet         int64         
+ 7   year_built          Int64         
+ 8   floor_count         float64       
+ 9   air_temperature     float64       
+ 10  cloud_coverage      float64       
+ 11  dew_temperature     float64       
+ 12  precip_depth_1_hr   float64       
+ 13  sea_level_pressure  float64       
+ 14  wind_direction      float64       
+ 15  wind_speed          float64       
+dtypes: Int64(1), datetime64[us](1), float64(9), int64(4), str(1)
+memory usage: 2.4 GB
+
+CELL 18 df[['floor_count', 'cloud_coverage']] = df[['floor_count', 'cloud_coverage']].astype('Int64') 
+CELL 19 summary_stat = df.describe()
+
+summary_stat
+OUT 19         building_id         meter                   timestamp  meter_reading  \
+count  2.021610e+07  2.021610e+07                    20216100   2.021610e+07   
+mean   7.992780e+02  6.624412e-01  2016-07-03 22:59:40.301603   2.117121e+03   
+min    0.000000e+00  0.000000e+00         2016-01-01 00:00:00   0.000000e+00   
+25%    3.930000e+02  0.000000e+00         2016-04-05 21:00:00   1.830000e+01   
+50%    8.950000e+02  0.000000e+00         2016-07-04 17:00:00   7.877500e+01   
+75%    1.179000e+03  1.000000e+00         2016-10-02 22:00:00   2.679840e+02   
+max    1.448000e+03  3.000000e+00         2016-12-31 23:00:00   2.190470e+07   
+std    4.269133e+02  9.309921e-01                         NaN   1.532356e+05   
+
+            site_id   square_feet   year_built  floor_count  air_temperature  \
+count  2.021610e+07  2.021610e+07    8088455.0    3506933.0     2.011944e+07   
+mean   7.992232e+00  1.077830e+05  1968.276736     4.184848     1.598795e+01   
+min    0.000000e+00  2.830000e+02       1900.0          1.0    -2.890000e+01   
+25%    3.000000e+00  3.252700e+04       1951.0          1.0     8.600000e+00   
+50%    9.000000e+00  7.270900e+04       1969.0          3.0     1.670000e+01   
+75%    1.300000e+01  1.391130e+05       1993.0          6.0     2.410000e+01   
+max    1.500000e+01  8.750000e+05       2017.0         26.0     4.720000e+01   
+std    5.099060e+00  1.171424e+05    30.208153     4.008277     1.094729e+01   
+
+       cloud_coverage  dew_temperature  precip_depth_1_hr  sea_level_pressure  \
+count      11390735.0     2.011596e+07       1.646708e+07        1.898443e+07   
+mean         1.900423     7.747429e+00       7.964155e-01        1.016085e+03   
+min               0.0    -3.500000e+01      -1.000000e+00        9.682000e+02   
+25%               0.0     0.000000e+00       0.000000e+00        1.011600e+03   
+50%               0.0     8.900000e+00       0.000000e+00        1.016000e+03   
+75%               4.0     1.610000e+01       0.000000e+00        1.020500e+03   
+max               9.0     2.610000e+01       3.430000e+02        1.045500e+03   
+std          2.402909     1.017867e+01       7.468997e+00        7.060539e+00   
+
+       wind_direction    wind_speed  
+count    1.876705e+07  2.007242e+07  
+mean     1.730151e+02  3.377525e+00  
+min      0.000000e+00  0.000000e+00  
+25%      7.000000e+01  2.100000e+00  
+50%      1.800000e+02  3.100000e+00  
+75%      2.800000e+02  4.600000e+00  
+max      3.600000e+02  1.900000e+01  
+std      1.140574e+02  2.265694e+00  
+CELL 20 print('No. of unique buildings:', df['building_id'].nunique())
+print('No. of unique meters:', df['meter'].nunique())
+
+meter_counts = df.groupby('building_id')['meter'].nunique()
+meter_counts.value_counts()
+OUT 20 No. of unique buildings: 1449
+No. of unique meters: 4
+
+OUT 20 meter
+1    875
+3    331
+2    230
+4     13
+Name: count, dtype: int64
+CELL 21 0:Electricity, 1:Chilled Water, 2:Steam, 3:Hot Water
+CELL 22 df.columns
+OUT 22 Index(['building_id', 'meter', 'timestamp', 'meter_reading', 'site_id',
+       'primary_use', 'square_feet', 'year_built', 'floor_count',
+       'air_temperature', 'cloud_coverage', 'dew_temperature',
+       'precip_depth_1_hr', 'sea_level_pressure', 'wind_direction',
+       'wind_speed'],
+      dtype='str')
+CELL 23 # Continuous numerical features
+continuous_cols = [
+    'square_feet',
+    'air_temperature',
+    'dew_temperature',
+    'precip_depth_1_hr',
+    'sea_level_pressure',
+    'wind_speed'
+]
+
+# Discrete numerical features
+discrete_cols = [
+    'floor_count',
+    'cloud_coverage'
+]
+
+# All numerical columns for EDA
+num_cols = continuous_cols + discrete_cols + ['meter_reading']
+
+# Categorical features
+cat_cols = [
+    'meter',
+    'primary_use'
+]
+
+# Identifier columns
+id_cols = [
+    'building_id',
+    'site_id'
+]
+
+for i in cat_cols:
+    print(i, df[i].unique())
+OUT 23 meter [0 3 1 2]
+primary_use <StringArray>
+[                    'Education',           'Lodging/residential',
+                        'Office', 'Entertainment/public assembly',
+                         'Other',                        'Retail',
+                       'Parking',               'Public services',
+             'Warehouse/storage',        'Food sales and service',
+             'Religious worship',                    'Healthcare',
+                       'Utility',            'Technology/science',
+      'Manufacturing/industrial',                      'Services']
+Length: 16, dtype: str
+
+CELL 24 # 4. EDA & Cleaning for Time-series Data
+### 4.1 EDA and Cleaning Methodology 
+
+The exploratory data analysis (EDA) and data cleaning process will initially be performed on each dataset independently before merging. This approach is adopted for the following reasons:
+
+- **Preserving data granularity:** Each dataset represents a different level of observation (building, site–timestamp, or building–meter–timestamp).
+- **Avoiding statistical bias:** Merging introduces repeated building metadata and weather observations, which may distort distributions, descriptive statistics, and outlier analysis.
+- **Improving computational efficiency:** Performing analysis and transformations on smaller datasets reduces computational cost and memory consumption.
+- **Ensuring temporal integrity:** Identifying missing observations, temporal gaps, and irregular sampling intervals at their original source allows for more accurate analysis and appropriate cleaning strategies.
+
+#### Phase 1 — Before Merging
+
+The following operations will be performed independently on each dataset, where applicable:
+
+1. Data structure, data types, and descriptive statistics.
+2. Duplicate detection and uniqueness verification.
+3. Temporal integrity and sampling frequency verification.
+4. Missing values and missing observations analysis.
+5. Univariate analysis, skewness, and outlier detection.
+6. Temporal visualization and resampling.
+7. Trend, seasonality, decomposition, and autocorrelation analysis.
+8. Identification and evaluation of suitable cleaning, transformation, and feature engineering techniques.
+
+#### Phase 2 — After Merging
+
+The following operations will be performed on the merged dataset:
+
+1. Merge integrity and consistency verification.
+2. Missing value and duplicate verification following integration.
+3. Bivariate and multivariate analysis.
+4. Correlation and multicollinearity analysis.
+5. Investigation of relationships between energy consumption, weather conditions, temporal variables, and building characteristics.
+6. Identification of cross-dataset feature engineering opportunities.
+
+The findings from both phases will guide the subsequent preprocessing and feature engineering stages. Dataset-specific transformations will be implemented before merging wherever possible, while transformations requiring information from multiple datasets will be performed after merging. Data-dependent preprocessing will respect the chronological training and validation split to prevent data leakage.
+CELL 25 ## 4.2 Train & Test Data
+CELL 26 ### 4.2.1 Basic EDA
+CELL 27 print(train.shape)
+train.info()
+OUT 27 (20216100, 4)
+<class 'pandas.DataFrame'>
+RangeIndex: 20216100 entries, 0 to 20216099
+Data columns (total 4 columns):
+ #   Column         Dtype         
+---  ------         -----         
+ 0   building_id    int64         
+ 1   meter          int64         
+ 2   timestamp      datetime64[us]
+ 3   meter_reading  float64       
+dtypes: datetime64[us](1), float64(1), int64(2)
+memory usage: 616.9 MB
+
+CELL 28 train = train.sort_values(by= ['building_id', 'meter', 'timestamp'], ignore_index=True)
+train.head(10)
+
+OUT 28    building_id  meter           timestamp  meter_reading
+0            0      0 2016-01-01 00:00:00            0.0
+1            0      0 2016-01-01 01:00:00            0.0
+2            0      0 2016-01-01 02:00:00            0.0
+3            0      0 2016-01-01 03:00:00            0.0
+4            0      0 2016-01-01 04:00:00            0.0
+5            0      0 2016-01-01 05:00:00            0.0
+6            0      0 2016-01-01 06:00:00            0.0
+7            0      0 2016-01-01 07:00:00            0.0
+8            0      0 2016-01-01 08:00:00            0.0
+9            0      0 2016-01-01 09:00:00            0.0
+CELL 29 train.describe()
+OUT 29         building_id         meter                   timestamp  meter_reading
+count  2.021610e+07  2.021610e+07                    20216100   2.021610e+07
+mean   7.992780e+02  6.624412e-01  2016-07-03 22:59:40.301599   2.117121e+03
+min    0.000000e+00  0.000000e+00         2016-01-01 00:00:00   0.000000e+00
+25%    3.930000e+02  0.000000e+00         2016-04-05 21:00:00   1.830000e+01
+50%    8.950000e+02  0.000000e+00         2016-07-04 17:00:00   7.877500e+01
+75%    1.179000e+03  1.000000e+00         2016-10-02 22:00:00   2.679840e+02
+max    1.448000e+03  3.000000e+00         2016-12-31 23:00:00   2.190470e+07
+std    4.269133e+02  9.309921e-01                         NaN   1.532356e+05
+CELL 30 print("Unique buildings:", train['building_id'].nunique())
+print("Unique meters:", train['meter'].nunique())
+
+print("Zero readings:", (train['meter_reading'] == 0).sum())
+print("Negative readings:", (train['meter_reading'] < 0).sum())
+OUT 30 Unique buildings: 1449
+Unique meters: 4
+Zero readings: 1873976
+Negative readings: 0
+
+CELL 31 train.duplicated(subset=['building_id', 'meter', 'timestamp']).sum()
+OUT 31 np.int64(0)
+CELL 32 #### Test Data and Prediction Coverage
+
+Check test separately because it contains future predictor rows rather than measured targets. Identify building-meter pairs that have no training history.
+CELL 33 key_columns = ['building_id', 'meter', 'timestamp']
+print("Test shape:", test.shape)
+print("Train dates:", train['timestamp'].min(), "to", train['timestamp'].max())
+print("Test dates:", test['timestamp'].min(), "to", test['timestamp'].max())
+print("Duplicate test keys:", test.duplicated(key_columns).sum())
+print("Missing test values:\n", test.isna().sum())
+
+# Compare unique pairs, rather than merging millions of hourly rows.
+train_pairs = train[['building_id', 'meter']].drop_duplicates()
+test_pairs = test[['building_id', 'meter']].drop_duplicates()
+pair_check = test_pairs.merge(train_pairs, how='left', indicator=True)
+print("Test pairs without training history:", (pair_check['_merge'] == 'left_only').sum())
+print("Test starts after train ends:", test['timestamp'].min() > train['timestamp'].max())
+OUT 33 Test shape: (41697600, 4)
+Train dates: 2016-01-01 00:00:00 to 2016-12-31 23:00:00
+Test dates: 2017-01-01 00:00:00 to 2018-12-31 23:00:00
+Duplicate test keys: 0
+Missing test values:
+ row_id         0
+building_id    0
+meter          0
+timestamp      0
+dtype: int64
+Test pairs without training history: 0
+Test starts after train ends: True
+
+CELL 34 ### 4.2.2 Missing Value Analysis
+CELL 35 train_null_summary = pd.DataFrame({
+    'Null Count': train.isnull().sum(),
+    'Null Percentage (%)': train.isnull().mean() * 100
+}).round(2)
+
+train_null_summary    
+# this table will show us the missing values within the exist observations, it won't detect missing observation rows
+OUT 35                Null Count  Null Percentage (%)
+building_id             0                  0.0
+meter                   0                  0.0
+timestamp               0                  0.0
+meter_reading           0                  0.0
+CELL 36 #### Temporal Consistency Analysis
+CELL 37 # Check that timestamps fall on whole hours before counting missing hours.
+assert train['timestamp'].eq(train['timestamp'].dt.floor('h')).all()
+
+# Define the expected time interval and annual boundaries
+expected_interval = pd.Timedelta(hours=1)
+start_date = pd.Timestamp('2016-01-01 00:00:00')
+end_date = pd.Timestamp('2016-12-31 23:00:00')
+
+# Calculate time intervals within each building-meter combination
+train_time_diff = train.groupby(
+    ['building_id', 'meter']
+)['timestamp'].diff()
+
+# Identify the first and last timestamps of each time series
+boundaries = train.groupby(
+    ['building_id', 'meter']
+)['timestamp'].agg(['min', 'max'])
+
+# Calculate gaps before the first and after the last observation
+start_gaps = boundaries['min'] - start_date
+end_gaps = end_date - boundaries['max']
+
+# Combine internal and external gaps
+# Add one hour to boundary gaps to maintain consistency with internal intervals
+train_valid_diff = pd.concat([
+    train_time_diff.dropna(),
+    start_gaps[start_gaps > pd.Timedelta(0)] + expected_interval,
+    end_gaps[end_gaps > pd.Timedelta(0)] + expected_interval
+], ignore_index=True)
+
+# Count regular and irregular intervals
+regular = (train_valid_diff == expected_interval).sum()
+irregular = (train_valid_diff != expected_interval).sum()
+
+# Display sampling frequency summary
+print(f'Expected interval: {expected_interval}')
+print(f'Regular intervals: {regular:,}')
+print(f'Irregular intervals: {irregular:,}')
+print(f'Regular percentage: {regular / len(train_valid_diff):.4%}')
+print(f'Irregular percentage: {irregular / len(train_valid_diff):.4%}')
+
+
+# Extract observations following an internal temporal gap
+gap_train = train.loc[
+    train_time_diff > expected_interval,
+    ['building_id', 'meter', 'timestamp']
+].copy()
+
+gap_train['time_gap'] = train_time_diff.loc[gap_train.index]
+
+# Calculate missing hourly observations within each internal gap
+gap_train['missing_observations'] = (
+    gap_train['time_gap'] / expected_interval - 1
+).astype(int)
+
+# Label internal gaps
+gap_train['gap_type'] = 'internal'
+
+# Include gaps at the beginning and end of the year
+for gaps, gap_type in [(start_gaps, 'start'), (end_gaps, 'end')]:
+
+    # Extract building-meter combinations with boundary gaps
+    boundary_gaps = gaps[gaps > pd.Timedelta(0)].reset_index(name='time_gap')
+
+    # Calculate missing hourly observations within boundary gaps
+    boundary_gaps['missing_observations'] = (
+        boundary_gaps['time_gap'] / expected_interval
+    ).astype(int)
+
+    boundary_gaps['gap_type'] = gap_type
+
+    # Combine internal and external gaps
+    gap_train = pd.concat([gap_train, boundary_gaps], ignore_index=True)
+
+# Express gap duration as the actual duration of missing observations
+gap_train['time_gap'] = gap_train['missing_observations'] * expected_interval
+
+# Display the largest temporal gaps
+gap_train.sort_values('time_gap', ascending=False).head(10)
+OUT 37 Expected interval: 0 days 01:00:00
+Regular intervals: 20,192,886
+Irregular intervals: 20,927
+Regular percentage: 99.8965%
+Irregular percentage: 0.1035%
+
+OUT 37        building_id  meter timestamp          time_gap  missing_observations  \
+20864          403      0       NaT 346 days 01:00:00                  8305   
+20901         1327      2       NaT 335 days 14:00:00                  8054   
+20912         1413      1       NaT 320 days 15:00:00                  7695   
+20900         1325      0       NaT 272 days 14:00:00                  6542   
+20916          420      0       NaT 269 days 00:00:00                  6456   
+20888          783      2       NaT 255 days 06:00:00                  6126   
+20869          591      0       NaT 245 days 09:00:00                  5889   
+20923         1024      0       NaT 241 days 15:00:00                  5799   
+20911         1412      2       NaT 241 days 12:00:00                  5796   
+20874          621      0       NaT 238 days 09:00:00                  5721   
+
+      gap_type  
+20864    start  
+20901    start  
+20912    start  
+20900    start  
+20916      end  
+20888    start  
+20869    start  
+20923      end  
+20911    start  
+20874    start  
+CELL 38 # Summarize temporal gaps for each building-meter combination
+train_missing_summary = gap_train.groupby(
+    ['building_id', 'meter']
+).agg(
+    number_of_gaps=('time_gap', 'count'),
+    total_time_gap=('time_gap', 'sum'),
+    missing_observations=('missing_observations', 'sum')
+).reset_index()
+
+# Calculate the average duration per gap
+train_missing_summary['time_gap_per_one_gap'] = (
+    train_missing_summary['total_time_gap'] /
+    train_missing_summary['number_of_gaps']
+)
+
+# Calculate the percentage of missing hourly observations throughout 2016
+train_missing_summary['missing_percentage'] = (
+    train_missing_summary['missing_observations'] / (366 * 24) * 100
+).round(2)
+
+# Sort by the number of missing observations and average gap duration
+train_missing_summary = train_missing_summary.sort_values(
+    ['missing_observations', 'time_gap_per_one_gap'],
+    ascending=False
+).reset_index(drop=True)
+
+# Display total missing observations throughout the year
+print(f"Total missing hourly observations: "
+      f"{train_missing_summary['missing_observations'].sum():,}")
+
+train_missing_summary
+OUT 38 Total missing hourly observations: 689,820
+
+OUT 38       building_id  meter  number_of_gaps    total_time_gap  \
+0             403      0               1 346 days 01:00:00   
+1            1327      2               2 340 days 15:00:00   
+2             604      0             228 323 days 20:00:00   
+3            1413      1               1 320 days 15:00:00   
+4              53      0              25 295 days 19:00:00   
+...           ...    ...             ...               ...   
+1655         1241      0               1   0 days 01:00:00   
+1656         1265      3               1   0 days 01:00:00   
+1657         1267      3               1   0 days 01:00:00   
+1658         1268      0               1   0 days 01:00:00   
+1659         1302      0               1   0 days 01:00:00   
+
+      missing_observations   time_gap_per_one_gap  missing_percentage  
+0                     8305      346 days 01:00:00               94.55  
+1                     8175      170 days 07:30:00               93.07  
+2                     7772 1 days 10:05:15.789473               88.48  
+3                     7695      320 days 15:00:00               87.60  
+4                     7099       11 days 19:57:36               80.82  
+...                    ...                    ...                 ...  
+1655                     1        0 days 01:00:00                0.01  
+1656                     1        0 days 01:00:00                0.01  
+1657                     1        0 days 01:00:00                0.01  
+1658                     1        0 days 01:00:00                0.01  
+1659                     1        0 days 01:00:00                0.01  
+
+[1660 rows x 7 columns]
+CELL 39 A single gap can contain several missing hours, so the number of gaps is different from the number of missing observations.
+
+These counts cover only the period between the first and last reading of each building-meter series. They exclude hours before a series starts or after it ends. Short coverage may reflect installation dates or missing data; it should be investigated before assuming every meter operated all year. `total_time_gap` includes the one-hour step between observed records, so it is not the same as missing duration.
+CELL 40 # Summarize observed coverage without creating a full hourly grid.
+coverage = train.groupby(['building_id', 'meter']).agg(
+    first_reading=('timestamp', 'min'),
+    last_reading=('timestamp', 'max'),
+    observed_hours=('timestamp', 'size')
+)
+coverage['expected_hours_in_span'] = (366*24)
+
+coverage['missing_hours_in_span'] = coverage['expected_hours_in_span'] - coverage['observed_hours']
+coverage['coverage_pct'] = (100 * coverage['observed_hours'] / coverage['expected_hours_in_span']).round(2)
+coverage.sort_values('missing_hours_in_span', ascending=False).head(10)
+OUT 40                         first_reading        last_reading  observed_hours  \
+building_id meter                                                           
+403         0     2016-12-12 01:00:00 2016-12-31 23:00:00             479   
+1327        2     2016-12-01 14:00:00 2016-12-31 23:00:00             609   
+604         0     2016-07-12 15:00:00 2016-12-31 23:00:00            1012   
+1413        1     2016-11-16 15:00:00 2016-12-31 23:00:00            1089   
+53          0     2016-01-01 00:00:00 2016-12-15 00:00:00            1685   
+1325        0     2016-09-29 14:00:00 2016-12-31 23:00:00            2098   
+420         0     2016-01-01 00:00:00 2016-04-06 23:00:00            2327   
+783         2     2016-09-12 06:00:00 2016-12-31 23:00:00            2657   
+1017        0     2016-01-01 00:00:00 2016-12-06 19:00:00            2696   
+591         0     2016-09-02 09:00:00 2016-12-31 23:00:00            2747   
+
+                   expected_hours_in_span  missing_hours_in_span  coverage_pct  
+building_id meter                                                               
+403         0                        8784                   8305          5.45  
+1327        2                        8784                   8175          6.93  
+604         0                        8784                   7772         11.52  
+1413        1                        8784                   7695         12.40  
+53          0                        8784                   7099         19.18  
+1325        0                        8784                   6686         23.88  
+420         0                        8784                   6457         26.49  
+783         2                        8784                   6127         30.25  
+1017        0                        8784                   6088         30.69  
+591         0                        8784                   6037         31.27  
+CELL 41 #### Handling Missing Values
+
+- There are no null values in the existing training rows, but some hourly rows are absent.
+- Keep observed targets unchanged. Do not replace missing target hours with zero or interpolate them automatically; this would create labels that were not measured.
+- For time-series inspection, show missing hours as gaps. Check coverage separately for each building-meter pair.
+- Keep zero readings for now. They may indicate no use, shutdowns, or recording problems. Investigate long zero runs within each series before removing any records.
+- Keep extreme values until they can be checked against the building, meter, and weather context. An IQR flag alone does not establish an error.
+CELL 42 ### 4.2.3 Univariate Analysis
+CELL 43 # Apply log transformation
+train['meter_reading_log'] = np.log1p(train['meter_reading'])
+
+
+# Function to count outliers using IQR
+def count_outliers(data):
+    Q1 = data.quantile(0.25)
+    Q3 = data.quantile(0.75)
+    IQR = Q3 - Q1
+
+    lower_bound = Q1 - 1.5 * IQR
+    upper_bound = Q3 + 1.5 * IQR
+
+    outliers = data[
+        (data < lower_bound) | (data > upper_bound)
+    ]
+
+    return len(outliers)
+
+
+# Create figure
+fig, axes = plt.subplots(2, 2, figsize=(16, 10))
+
+columns = ['meter_reading', 'meter_reading_log']
+titles = ['Before Log Transformation', 'After Log Transformation']
+
+for i, (col, title) in enumerate(zip(columns, titles)):
+
+    data = train[col].dropna()
+
+    # Calculate distribution statistics
+    skewness = data.skew()
+    kurtosis = data.kurt()
+
+    # Calculate outlier statistics
+    n_outliers = count_outliers(data)
+    outlier_pct = n_outliers / len(data) * 100
+
+    # Histogram
+    sns.histplot(
+        data,
+        bins=100,
+        kde=False,
+        ax=axes[0, i]
+    )
+
+    axes[0, i].set_title(
+        f'{title}\n'
+        f'Skewness: {skewness:.2f} | Kurtosis: {kurtosis:.2f}'
+    )
+
+    axes[0, i].set_xlabel(col)
+    axes[0, i].set_ylabel('Frequency')
+
+    # Boxplot
+    sns.boxplot(
+        x=data,
+        ax=axes[1, i]
+    )
+
+    axes[1, i].set_title(
+        f'{title}\n'
+        f'Outliers: {n_outliers:,} ({outlier_pct:.2f}%)'
+    )
+
+    axes[1, i].set_xlabel(col)
+
+fig.suptitle(
+    'Meter Reading Distribution Before and After Log Transformation',
+    fontsize=16,
+    fontweight='bold'
+)
+
+plt.tight_layout()
+plt.show()
+OUT 43 <Figure size 1600x1000 with 4 Axes>
+CELL 44 ### 4.2.4 Time-Series Analysis
+CELL 45 there is no time series analysis since the feature columns in `train` is not time dependent. However, let's observe an example of the `meter_reading` 
+CELL 46 # Select the building-meter combination with the most observed hours
+example_building, example_meter = coverage['observed_hours'].idxmax()
+
+# Extract the selected time series and restore missing hourly timestamps
+example = train.loc[
+    (train['building_id'] == example_building) &
+    (train['meter'] == example_meter)
+].set_index('timestamp')['meter_reading'].asfreq('h')
+
+# Calculate daily mean consumption for complete days only (24 readings)
+daily_mean = example.resample('D').mean()
+daily_count = example.resample('D').count()
+daily_mean = daily_mean.where(daily_count == 24)
+
+# Calculate the median consumption for each hour of the day
+hourly_profile = example.groupby(example.index.hour).median()
+
+# Create two plots
+fig, axes = plt.subplots(1, 2, figsize=(14, 4))
+
+# Plot daily mean consumption
+daily_mean.plot(ax=axes[0])
+axes[0].set_title('Daily Mean Consumption (Complete Days)')
+axes[0].set_xlabel('Date')
+axes[0].set_ylabel('Mean Meter Reading')
+
+# Plot typical hourly consumption
+hourly_profile.plot(ax=axes[1], marker='o')
+axes[1].set_title('Hourly Consumption Profile')
+axes[1].set_xlabel('Hour of Day')
+axes[1].set_ylabel('Median Meter Reading')
+axes[1].set_xticks(range(0, 24, 3))
+
+# Display the plots
+fig.suptitle(f'Building {example_building} - Meter {example_meter}')
+plt.tight_layout()
+plt.show()
+
+# Calculate and display summary statistics
+zero_pct = example.eq(0).sum() / example.count() * 100
+
+print(f'Number of complete days: {daily_mean.count()}')
+print(f'Percentage of zero readings: {zero_pct:.2f}%')
+OUT 46 <Figure size 1400x400 with 2 Axes>
+OUT 46 Number of complete days: 366
+Percentage of zero readings: 38.40%
+
+CELL 47 **Example findings:** Building 0, meter 0 has 366 complete days, but 38.4% of its readings are zero. The daily plot shows near-zero readings for much of January to May, followed by a sharp increase in late May. Complete timestamp coverage therefore does not guarantee reliable measurements. Check this change against site and building information before deciding whether any readings are invalid. The hourly medians are lower around late morning and afternoon in this example; the change during the year means this profile should not be treated as a stable operating schedule.
+CELL 48 ### 4.2.5 Feature Engineering and Preprocessing
+CELL 49 BASIC TIME FEATUIRES
+
+day_of_week( 0 → Monday, 1 → Tuesday, 2 → Wednesday, 3 → Thursday, 4 → Friday, 5 → Saturday, 6 → Sunday)
+CELL 50 train['hour'] = train['timestamp'].dt.hour
+train['day_of_week'] = train['timestamp'].dt.dayofweek
+train['month'] = train['timestamp'].dt.month
+train['day_of_year'] = train['timestamp'].dt.dayofyear
+CELL 51 
+WEEKEND FEATURE
+
+0 → Weekday (Monday to Friday), 1 → Weekend (Saturday & Sunday)
+CELL 52 train['is_weekend'] = (train['day_of_week'] >= 5).astype(int)
+CELL 53 BUSINESS HOURS
+
+0 → Not business hours, 1 → Business hours (8 AM to 6 PM, weekdays)
+CELL 54 train['is_business_hours'] = (
+    (train['hour'] >= 8) & 
+    (train['hour'] <= 18) & 
+    (train['day_of_week'] < 5)
+).astype(int)
+print(train[['hour','day_of_week','month']].head())
+OUT 54    hour  day_of_week  month
+0     0            4      1
+1     1            4      1
+2     2            4      1
+3     3            4      1
+4     4            4      1
+
+CELL 55 SEASON FEATURE
+
+0 → Winter (Dec, Jan, Feb), 1 → Spring (Mar, Apr, May), 2 → Summer (Jun, Jul, Aug), 3 → Autumn (Sep, Oct, Nov)
+CELL 56 def get_season(month):
+    if month in [12, 1, 2]:
+        return 0  # winter
+    elif month in [3, 4, 5]:
+        return 1  # spring
+    elif month in [6, 7, 8]:
+        return 2  # summer
+    else:
+        return 3  # autumn
+
+train['season'] = train['month'].apply(get_season)
+
+print(train[['month', 'season', 'hour', 'day_of_week', 'is_business_hours']].head())
+OUT 56    month  season  hour  day_of_week  is_business_hours
+0      1       0     0            4                  0
+1      1       0     1            4                  0
+2      1       0     2            4                  0
+3      1       0     3            4                  0
+4      1       0     4            4                  0
+
+CELL 57 ### 4.2.6 Key Findings and Next Steps
+
+- **Data size:** Train contains 20,216,100 readings from 1,449 buildings and four meter categories during 2016. There are no duplicate building-meter-timestamp keys, null values, or negative target readings in the saved checks.
+- **Zero readings:** 1,873,976 readings (9.27%) are zero. Retain them until building-level checks show whether they reflect genuine inactivity or data problems.
+- **Missing hours:** There are 20,834 irregular intervals and 503,238 missing hours between the first and last records of the observed series. A high regular-interval percentage does not mean all series have complete coverage.
+- **Target distribution:** The raw target is strongly right-skewed. In the distribution chart, skewness falls from 104.81 to -0.28 after `log1p`. The log scale improves readability, but does not prove that extreme readings are errors or that the target is normally distributed.
+- **Time patterns:** Inspect each building-meter series separately. The example plots support checking daily and hourly variation, but one building cannot represent the entire dataset.
+- **Before modeling:** Apply identical calendar features to train and test, keep the original target, and exclude both `meter_reading` and `meter_reading_log` from predictors. A log-transformed target is still a target, not an input feature.
+- **Validation:** Use an earlier period for fitting and a later period for validation, rather than a random row split. Compare against a simple baseline and report errors by meter type. Select the split and metric before tuning; test has no target for evaluating accuracy.
+- **After merging:** Check join keys, row counts, unmatched records, and weather missingness. Investigate long zero runs and extreme readings in context before final cleaning. If using lag features, use only readings available at prediction time; future test targets are unknown.
+- **Test coverage:** Test contains 41,697,600 rows from 2017–2018, with no null values or duplicate building-meter-timestamp keys. Every test building-meter pair appears in train, although the future period may still behave differently.
+- **Meter differences:** Zero readings range from 4.40% for meter 0 to 26.93% for meter 3. Meter 2 has a mean of 13,882.19 and a median of 257.81, showing why pooled averages and outlier rules need careful interpretation.
+CELL 58 ## 4.3 Weather Train/test Data
+CELL 59 ### 4.3.1 Basic EDA
+CELL 60 print(weather_train.shape)
+weather_train.info()
+OUT 60 (139773, 9)
+<class 'pandas.DataFrame'>
+RangeIndex: 139773 entries, 0 to 139772
+Data columns (total 9 columns):
+ #   Column              Non-Null Count   Dtype         
+---  ------              --------------   -----         
+ 0   site_id             139773 non-null  int64         
+ 1   timestamp           139773 non-null  datetime64[us]
+ 2   air_temperature     139718 non-null  float64       
+ 3   cloud_coverage      70600 non-null   float64       
+ 4   dew_temperature     139660 non-null  float64       
+ 5   precip_depth_1_hr   89484 non-null   float64       
+ 6   sea_level_pressure  129155 non-null  float64       
+ 7   wind_direction      133505 non-null  float64       
+ 8   wind_speed          139469 non-null  float64       
+dtypes: datetime64[us](1), float64(7), int64(1)
+memory usage: 9.6 MB
+
+CELL 61 weather_train = weather_train.sort_values(by= ['site_id', 'timestamp'], ignore_index=True)
+weather_train.head(10)
+
+OUT 61    site_id           timestamp  air_temperature  cloud_coverage  \
+0        0 2016-01-01 00:00:00             25.0             6.0   
+1        0 2016-01-01 01:00:00             24.4             NaN   
+2        0 2016-01-01 02:00:00             22.8             2.0   
+3        0 2016-01-01 03:00:00             21.1             2.0   
+4        0 2016-01-01 04:00:00             20.0             2.0   
+5        0 2016-01-01 05:00:00             19.4             NaN   
+6        0 2016-01-01 06:00:00             21.1             6.0   
+7        0 2016-01-01 07:00:00             21.1             NaN   
+8        0 2016-01-01 08:00:00             20.6             NaN   
+9        0 2016-01-01 09:00:00             21.1             NaN   
+
+   dew_temperature  precip_depth_1_hr  sea_level_pressure  wind_direction  \
+0             20.0                NaN              1019.7             0.0   
+1             21.1               -1.0              1020.2            70.0   
+2             21.1                0.0              1020.2             0.0   
+3             20.6                0.0              1020.1             0.0   
+4             20.0               -1.0              1020.0           250.0   
+5             19.4                0.0                 NaN             0.0   
+6             21.1               -1.0              1019.4             0.0   
+7             21.1                0.0              1018.8           210.0   
+8             20.0                0.0              1018.1             0.0   
+9             20.6                0.0              1019.0           290.0   
+
+   wind_speed  
+0         0.0  
+1         1.5  
+2         0.0  
+3         0.0  
+4         2.6  
+5         0.0  
+6         0.0  
+7         1.5  
+8         0.0  
+9         1.5  
+CELL 62 weather_train.describe()
+OUT 62              site_id                   timestamp  air_temperature  \
+count  139773.000000                      139773    139718.000000   
+mean        7.478977  2016-07-02 07:17:57.942091        14.418106   
+min         0.000000         2016-01-01 00:00:00       -28.900000   
+25%         3.000000         2016-04-02 02:00:00         7.200000   
+50%         7.000000         2016-07-02 09:00:00        15.000000   
+75%        11.000000         2016-10-01 16:00:00        22.200000   
+max        15.000000         2016-12-31 23:00:00        47.200000   
+std         4.604744                         NaN        10.626595   
+
+       cloud_coverage  dew_temperature  precip_depth_1_hr  sea_level_pressure  \
+count    70600.000000    139660.000000       89484.000000       129155.000000   
+mean         2.149306         7.350158           0.983047         1016.158038   
+min          0.000000       -35.000000          -1.000000          968.200000   
+25%          0.000000         0.600000           0.000000         1011.800000   
+50%          2.000000         8.300000           0.000000         1016.400000   
+75%          4.000000        14.400000           0.000000         1020.800000   
+max          9.000000        26.100000         343.000000         1045.500000   
+std          2.599150         9.790235           8.463678            7.629684   
+
+       wind_direction     wind_speed  
+count   133505.000000  139469.000000  
+mean       180.526632       3.560527  
+min          0.000000       0.000000  
+25%         80.000000       2.100000  
+50%        190.000000       3.100000  
+75%        280.000000       5.000000  
+max        360.000000      19.000000  
+std        111.523629       2.335874  
+CELL 63 print("Unique sites:", weather_train['site_id'].nunique())
+OUT 63 Unique sites: 16
+
+CELL 64 weather_train.duplicated(subset=['site_id', 'timestamp']).sum()
+OUT 64 np.int64(0)
+CELL 65 ### 4.3.2 Missing Value Analysis
+CELL 66 weather_train_null_summary = pd.DataFrame({
+    'Null Count': weather_train.isnull().sum(),
+    'Null Percentage (%)': weather_train.isnull().mean() * 100
+}).round(2)
+
+weather_train_null_summary    
+# this table will show us the missing values within the exist observations, it won't detect missing observation rows
+OUT 66                     Null Count  Null Percentage (%)
+site_id                      0                 0.00
+timestamp                    0                 0.00
+air_temperature             55                 0.04
+cloud_coverage           69173                49.49
+dew_temperature            113                 0.08
+precip_depth_1_hr        50289                35.98
+sea_level_pressure       10618                 7.60
+wind_direction            6268                 4.48
+wind_speed                 304                 0.22
+CELL 67 #### Temporal Consistency Analysis
+CELL 68 # Calculate time intervals within each building-meter combination
+weather_train_time_diff = weather_train.groupby(
+    ['site_id']
+)['timestamp'].diff()
+
+weather_train_time_diff.value_counts()
+
+
+# Expected time interval
+expected_interval = pd.Timedelta(hours=1)
+print(expected_interval)
+
+# Exclude the first observation of each time series (NaT)
+weather_train_valid_diff = weather_train_time_diff.dropna()
+
+# Count regular and irregular intervals
+regular = (weather_train_valid_diff == expected_interval).sum()
+irregular = (weather_train_valid_diff != expected_interval).sum()
+
+print(f'Regular intervals: {regular:,}')
+print(f'Irregular intervals: {irregular:,}')
+print(f'Regular percentage: {regular / len(weather_train_valid_diff):.4%}')
+print(f'Irregular percentage: {irregular / len(weather_train_valid_diff):.4%}\n')
+
+
+# Extract observations following a temporal gap
+gap_weather_train = weather_train.loc[
+    weather_train_time_diff > expected_interval,
+    ['site_id', 'timestamp']
+].copy()
+
+gap_weather_train['time_gap'] = weather_train_time_diff.loc[gap_weather_train.index]
+
+# Display the largest temporal gaps
+print('\ngab_weather_train table\n' ,gap_weather_train.sort_values('time_gap', ascending=False).head(10))
+
+
+# Calculate missing hourly observations for each temporal gap
+gap_weather_train['missing_observations'] = (
+    gap_weather_train['time_gap'] / expected_interval - 1
+).astype(int)
+
+# Summarize temporal gaps for each building-meter combination
+weather_train_missing_summary = gap_weather_train.groupby(
+    ['site_id']
+).agg(
+    number_of_gaps=('time_gap', 'count'),
+    total_time_gap=('time_gap', 'sum'),
+    missing_observations=('missing_observations', 'sum')
+).reset_index()
+
+weather_train_missing_summary['time_gap_per_one_gap'] = weather_train_missing_summary['total_time_gap'] / weather_train_missing_summary['number_of_gaps']
+
+
+# Sort by the number of missing observations
+weather_train_missing_summary = weather_train_missing_summary.sort_values(
+    'missing_observations', ascending=False
+).reset_index(drop=True)
+
+print(f'\ntotal number of missing observations for all sites is {weather_train_missing_summary['missing_observations'].sum()}')
+weather_train_missing_summary
+
+OUT 68 0 days 01:00:00
+Regular intervals: 139,375
+Irregular intervals: 382
+Regular percentage: 99.7267%
+Irregular percentage: 0.2733%
+
+
+gab_weather_train table
+         site_id           timestamp        time_gap
+61507         7 2016-01-05 21:00:00 1 days 16:00:00
+96467        11 2016-01-05 21:00:00 1 days 16:00:00
+135075       15 2016-06-12 11:00:00 0 days 15:00:00
+98250        11 2016-03-23 10:00:00 0 days 12:00:00
+63290         7 2016-03-23 10:00:00 0 days 12:00:00
+106961       12 2016-03-23 09:00:00 0 days 11:00:00
+136367       15 2016-08-08 11:00:00 0 days 11:00:00
+131369       15 2016-01-04 12:00:00 0 days 09:00:00
+131417       15 2016-01-07 12:00:00 0 days 09:00:00
+135090       15 2016-06-13 11:00:00 0 days 09:00:00
+
+total number of missing observations for all sites is 764
+
+OUT 68     site_id  number_of_gaps   total_time_gap  missing_observations  \
+0        15             186 21 days 11:00:00                   329   
+1         7              74 10 days 04:00:00                   170   
+2        11              74 10 days 04:00:00                   170   
+3        12              13  1 days 18:00:00                    29   
+4         5              13  1 days 17:00:00                    28   
+5         1              10  1 days 07:00:00                    21   
+6        14               1  0 days 07:00:00                     6   
+7         3               4  0 days 08:00:00                     4   
+8         9               3  0 days 06:00:00                     3   
+9         6               1  0 days 02:00:00                     1   
+10        2               1  0 days 02:00:00                     1   
+11       10               1  0 days 02:00:00                     1   
+12       13               1  0 days 02:00:00                     1   
+
+     time_gap_per_one_gap  
+0  0 days 02:46:07.741935  
+1  0 days 03:17:50.270270  
+2  0 days 03:17:50.270270  
+3  0 days 03:13:50.769230  
+4  0 days 03:09:13.846153  
+5         0 days 03:06:00  
+6         0 days 07:00:00  
+7         0 days 02:00:00  
+8         0 days 02:00:00  
+9         0 days 02:00:00  
+10        0 days 02:00:00  
+11        0 days 02:00:00  
+12        0 days 02:00:00  
+CELL 69 #### Handling Missing Values
+CELL 70 # Define preprocessing function
+def preprocess_weather(df):
+    df = df.copy()
+
+    # Interpolate air_temperature per site
+    df["air_temperature"] = df.groupby("site_id")["air_temperature"].transform(
+        lambda x: x.interpolate(method="linear", limit_direction="both")
+    )
+
+    # Interpolate dew_temperature per site
+    df["dew_temperature"] = df.groupby("site_id")["dew_temperature"].transform(
+        lambda x: x.interpolate(method="linear", limit_direction="both")
+    )
+
+    # Forward fill + backward fill cloud_coverage per site, then fall back to medians
+    df["cloud_coverage"] = df.groupby("site_id")["cloud_coverage"].transform(
+        lambda x: x.ffill().bfill()
+    )
+    df["cloud_coverage"] = df.groupby("site_id")["cloud_coverage"].transform(
+        lambda x: x.fillna(x.median())
+    )
+    df["cloud_coverage"] = df["cloud_coverage"].fillna(df["cloud_coverage"].median())
+
+    # Create precipitation missing flag
+    df["precip_was_missing"] = df["precip_depth_1_hr"].isna().astype(int)
+
+    # Fill precipitation with 0
+    df["precip_depth_1_hr"] = df["precip_depth_1_hr"].fillna(0)
+
+    # Fill sea_level_pressure using 24-hour rolling median per site
+    sea_level_rolling = df.groupby("site_id")["sea_level_pressure"].transform(
+        lambda x: x.rolling(window=24, min_periods=1).median()
+    )
+    df["sea_level_pressure"] = df["sea_level_pressure"].fillna(sea_level_rolling)
+
+    # Fallback: fill any remaining pressure values with site median
+    df["sea_level_pressure"] = df.groupby("site_id")["sea_level_pressure"].transform(
+        lambda x: x.fillna(x.median())
+    )
+
+    # Fill wind_direction using 24-hour rolling median per site
+    wind_direction_rolling = df.groupby("site_id")["wind_direction"].transform(
+        lambda x: x.rolling(window=24, min_periods=1).median()
+    )
+    df["wind_direction"] = df["wind_direction"].fillna(wind_direction_rolling)
+
+    # Fallback: fill any remaining wind_direction values with site median
+    df["wind_direction"] = df.groupby("site_id")["wind_direction"].transform(
+        lambda x: x.fillna(x.median())
+    )
+
+    return df
+CELL 71 # Apply preprocessing first
+weather_train_processed = preprocess_weather(weather_train)
+CELL 72 weather_train_processed.isnull().sum()
+OUT 72 site_id                  0
+timestamp                0
+air_temperature          0
+cloud_coverage           0
+dew_temperature          0
+precip_depth_1_hr        0
+sea_level_pressure    8755
+wind_direction           0
+wind_speed             304
+precip_was_missing       0
+dtype: int64
+CELL 73 ### 4.3.3 Univariate Analysis
+CELL 74 ### 4.3.5 Feature Engineering & Preprocessing
+CELL 75 weather_train.info()
+OUT 75 <class 'pandas.DataFrame'>
+RangeIndex: 139773 entries, 0 to 139772
+Data columns (total 9 columns):
+ #   Column              Non-Null Count   Dtype         
+---  ------              --------------   -----         
+ 0   site_id             139773 non-null  int64         
+ 1   timestamp           139773 non-null  datetime64[us]
+ 2   air_temperature     139718 non-null  float64       
+ 3   cloud_coverage      70600 non-null   float64       
+ 4   dew_temperature     139660 non-null  float64       
+ 5   precip_depth_1_hr   89484 non-null   float64       
+ 6   sea_level_pressure  129155 non-null  float64       
+ 7   wind_direction      133505 non-null  float64       
+ 8   wind_speed          139469 non-null  float64       
+dtypes: datetime64[us](1), float64(7), int64(1)
+memory usage: 9.6 MB
+
+CELL 76 # Sort observations chronologically within each time series
+weather_train = weather_train.sort_values(by=['site_id', 'timestamp'], ignore_index=True)
+CELL 77 # Count unique meter types per building
+meter_count = df.groupby('building_id')['meter'].nunique()
+
+# Display buildings with more than one meter type
+meter_count[meter_count > 1]
+OUT 77 building_id
+7       2
+9       2
+13      2
+14      2
+15      2
+       ..
+1434    2
+1436    2
+1437    2
+1438    2
+1442    2
+Name: meter, Length: 574, dtype: int64
+CELL 78 (meter_count > 1).sum()
+OUT 78 np.int64(574)
+CELL 79 Notes:
+- A unique `building_id` can have more than one `meter`
+CELL 80 ## 4.1 Basic EDA
+CELL 81 print(df['timestamp'].describe())
+
+# Find the Frequency of the Data
+df[df['building_id']==1];  
+
+print(df[(df['timestamp'] >= '2016-01-01') & (df['timestamp'] < '2016-01-02') 
+            & (df['building_id'] == 1)].shape[0])    # DATA IS COLLECTED EVERY 1 HOUR
+
+OUT 81 count                      20216100
+mean     2016-07-03 22:59:40.301603
+min             2016-01-01 00:00:00
+25%             2016-04-05 21:00:00
+50%             2016-07-04 17:00:00
+75%             2016-10-02 22:00:00
+max             2016-12-31 23:00:00
+Name: timestamp, dtype: object
+24
+
+CELL 82 ## 4.2 Missing Value Analysis
+CELL 83 null_summary = pd.DataFrame({
+    'Null Count': df.isnull().sum(),
+    'Null Percentage (%)': df.isnull().mean() * 100
+}).round(2)
+
+null_summary    
+# this table will show us the missing values within the exist observations, it won't detect missing observation rows
+OUT 83                     Null Count  Null Percentage (%)
+building_id                  0                 0.00
+meter                        0                 0.00
+timestamp                    0                 0.00
+meter_reading                0                 0.00
+site_id                      0                 0.00
+primary_use                  0                 0.00
+square_feet                  0                 0.00
+year_built            12127645                59.99
+floor_count           16709167                82.65
+air_temperature          96658                 0.48
+cloud_coverage         8825365                43.66
+dew_temperature         100140                 0.50
+precip_depth_1_hr      3749023                18.54
+sea_level_pressure     1231669                 6.09
+wind_direction         1449048                 7.17
+wind_speed              143676                 0.71
+CELL 84 ### 4.2.1 Temporal Consistency Analysis
+CELL 85 # Calculate time intervals within each building-meter combination
+time_diff = df.groupby(
+    ['building_id', 'meter']
+)['timestamp'].diff()
+
+time_diff.value_counts()
+OUT 85 timestamp
+0 days 01:00:00     20192886
+0 days 02:00:00        12000
+0 days 03:00:00         2271
+0 days 04:00:00         1334
+0 days 05:00:00          657
+                      ...   
+7 days 10:00:00            1
+11 days 00:00:00           1
+46 days 04:00:00           1
+4 days 22:00:00            1
+13 days 04:00:00           1
+Name: count, Length: 208, dtype: int64
+CELL 86 # Expected time interval
+expected_interval = pd.Timedelta(hours=1)
+print(expected_interval)
+
+# Exclude the first observation of each time series (NaT)
+valid_diff = time_diff.dropna()
+
+# Count regular and irregular intervals
+regular = (valid_diff == expected_interval).sum()
+irregular = (valid_diff != expected_interval).sum()
+
+print(f'Regular intervals: {regular:,}')
+print(f'Irregular intervals: {irregular:,}')
+print(f'Regular percentage: {regular / len(valid_diff):.4%}')
+print(f'Irregular percentage: {irregular / len(valid_diff):.4%}')
+OUT 86 0 days 01:00:00
+Regular intervals: 20,192,886
+Irregular intervals: 20,834
+Regular percentage: 99.8969%
+Irregular percentage: 0.1031%
+
+CELL 87 The number of irregular intervals is not necessarily equal to the number of missing observations because **a single gap can contain multiple missing hours**.
+CELL 88 # Extract observations following a temporal gap
+gap_df = df.loc[
+    time_diff > expected_interval,
+    ['building_id', 'meter', 'timestamp']
+].copy()
+
+gap_df['time_gap'] = time_diff.loc[gap_df.index]
+
+# Display the largest temporal gaps
+gap_df.sort_values('time_gap', ascending=False).head(10)
+OUT 88           building_id  meter           timestamp          time_gap
+17922727           53      0 2016-11-21 00:00:00 168 days 00:00:00
+17289461         1390      1 2016-11-09 15:00:00 131 days 08:00:00
+6177622            29      0 2016-04-25 21:00:00 108 days 21:00:00
+10262015         1006      0 2016-07-07 11:00:00 106 days 21:00:00
+10259674         1005      0 2016-07-07 10:00:00 106 days 20:00:00
+14020801          602      0 2016-09-12 17:00:00  95 days 18:00:00
+17960481           50      1 2016-11-21 16:00:00  92 days 05:00:00
+14983580         1012      0 2016-09-29 18:00:00  85 days 13:00:00
+11893292          626      0 2016-08-05 14:00:00  81 days 07:00:00
+10636908          625      0 2016-07-14 03:00:00  65 days 17:00:00
+CELL 89 # Calculate missing hourly observations for each temporal gap
+gap_df['missing_observations'] = (
+    gap_df['time_gap'] / expected_interval - 1
+).astype(int)
+
+# Summarize temporal gaps for each building-meter combination
+missing_summary = gap_df.groupby(
+    ['building_id', 'meter']
+).agg(
+    number_of_gaps=('time_gap', 'count'),
+    total_time_gap=('time_gap', 'sum'),
+    missing_observations=('missing_observations', 'sum')
+).reset_index()
+
+# Sort by the number of missing observations
+missing_summary = missing_summary.sort_values(
+    'missing_observations', ascending=False
+).reset_index(drop=True)
+
+missing_summary
+OUT 89       building_id  meter  number_of_gaps    total_time_gap  \
+0              53      0              24 279 days 20:00:00   
+1            1017      0             102 232 days 18:00:00   
+2             745      2             416 242 days 14:00:00   
+3              29      0               8 201 days 17:00:00   
+4            1390      1               5 182 days 20:00:00   
+...           ...    ...             ...               ...   
+1651          167      0               1   0 days 02:00:00   
+1652          167      1               1   0 days 02:00:00   
+1653          167      3               1   0 days 02:00:00   
+1654           47      0               1   0 days 02:00:00   
+1655           45      0               1   0 days 02:00:00   
+
+      missing_observations  
+0                     6692  
+1                     5484  
+2                     5406  
+3                     4833  
+4                     4383  
+...                    ...  
+1651                     1  
+1652                     1  
+1653                     1  
+1654                     1  
+1655                     1  
+
+[1656 rows x 5 columns]
+CELL 90 print(f'total number of missing observations for all buildings is {missing_summary['missing_observations'].sum()}')
+OUT 90 total number of missing observations for all buildings is 503238
+
+CELL 91 ### 4.2.2 Handling Missing Values
+CELL 92 ## 4.3 Duplicates Analysis 
+CELL 93 # Check duplicate observations
+df.duplicated(
+    subset=['building_id', 'meter', 'timestamp']
+).sum()
+OUT 93 np.int64(0)
+CELL 94 ## 4.4 Data Distributions & Outlier Analysis
+CELL 95 # Function to count outliers using IQR
+def count_outliers(data):
+    Q1 = data.quantile(0.25)
+    Q3 = data.quantile(0.75)
+    IQR = Q3 - Q1
+
+    lower_bound = Q1 - 1.5 * IQR
+    upper_bound = Q3 + 1.5 * IQR
+
+    outliers = data[
+        (data < lower_bound) | (data > upper_bound)
+    ]
+
+    return len(outliers)
+
+
+fig, axes = plt.subplots(
+    len(num_cols), 2,
+    figsize=(15, 4 * len(num_cols)),
+    squeeze=False
+)
+
+for i, col in enumerate(num_cols):
+
+    data = df[col].dropna()
+
+    # Calculate outlier statistics
+    n_outliers = count_outliers(data)
+    outlier_pct = n_outliers / len(data) * 100 if len(data) else 0
+
+    # Histogram
+    sns.histplot(
+        data,
+        bins=50,
+        kde=False,
+        ax=axes[i, 0]
+    )
+
+    axes[i, 0].set_title(
+        f'{col} Distribution | Skewness: {data.skew():.2f}'
+    )
+    axes[i, 0].set_xlabel(col)
+    axes[i, 0].set_ylabel('Frequency')
+
+    # Boxplot
+    sns.boxplot(
+        x=data,
+        ax=axes[i, 1]
+    )
+
+    axes[i, 1].set_title(
+        f'{col} Boxplot\n'
+        f'Outliers: {n_outliers:,} ({outlier_pct:.2f}%)'
+    )
+    axes[i, 1].set_xlabel(col)
+
+plt.tight_layout()
+plt.show()
+OUT 95 <Figure size 1500x3600 with 18 Axes>
+CELL 96 ### 4.4.1 `meter_reading` Column
+CELL 97 # Plot distributions before and after transformation
+fig, ax = plt.subplots(1, 2, figsize=(15, 5))
+
+# Before transformation
+sns.histplot(df['meter_reading'], bins=100, ax=ax[0], kde=False)
+ax[0].set_title('Before Log Transformation')
+ax[0].set_xlabel('Meter Reading')
+
+# After transformation
+sns.histplot(np.log1p(df['meter_reading']), bins=100, ax=ax[1], kde=True)
+ax[1].set_title('After Log Transformation')
+ax[1].set_xlabel('Log Meter Reading')
+
+plt.tight_layout()
+plt.show()
+OUT 97 <Figure size 1500x500 with 2 Axes>
+CELL 98 log_cols = ['meter_reading', 'square_feet', 'floor_count', 'precip_depth_1_hr', 'wind_speed']
+
+for col in log_cols:
+    fig, ax = plt.subplots(1, 2, figsize=(15, 5))
+
+    # Before transformation
+    sns.histplot(df[col], bins=100, ax=ax[0], kde=False)
+    ax[0].set_title('Before Log Transformation')
+    ax[0].set_xlabel(col)
+
+    # After transformation
+    sns.histplot(np.log1p(df[col]), bins=100, ax=ax[1], kde=True)
+    ax[1].set_title('After Log Transformation')
+    ax[1].set_xlabel(f'Log {col} Reading')
+
+    plt.tight_layout()
+    plt.show()
+OUT 98 <Figure size 1500x500 with 2 Axes>
+OUT 98 <Figure size 1500x500 with 2 Axes>
+OUT 98 <Figure size 1500x500 with 2 Axes>
+OUT 98 c:\Users\PC\AppData\Local\Programs\Python\Python313\Lib\site-packages\pandas\core\arraylike.py:402: RuntimeWarning: divide by zero encountered in log1p
+  result = getattr(ufunc, method)(*inputs, **kwargs)
+
+OUT 98 <Figure size 1500x500 with 2 Axes>
+OUT 98 <Figure size 1500x500 with 2 Axes>
+CELL 99 print('Skewness before:', df['meter_reading'].skew())
+print('Skewness after:', np.log1p(df['meter_reading']).skew())
+OUT 99 Skewness before: 104.81131369454786
+Skewness after: -0.2753768424199096
+
+CELL 100 # Function to count outliers using IQR
+def count_outliers(data):
+    Q1 = data.quantile(0.25)
+    Q3 = data.quantile(0.75)
+    IQR = Q3 - Q1
+
+    lower_bound = Q1 - 1.5 * IQR
+    upper_bound = Q3 + 1.5 * IQR
+
+    outliers = data[
+        (data < lower_bound) | (data > upper_bound)
+    ]
+
+    return len(outliers)
+
+
+# Calculate number of outliers
+before = count_outliers(df['meter_reading'])
+after = count_outliers(np.log1p(df['meter_reading']))
+
+# Plot boxplots
+fig, ax = plt.subplots(1, 2, figsize=(15, 5))
+
+sns.boxplot(x=df['meter_reading'], ax=ax[0])
+ax[0].set_title(f'Before Transformation\nOutliers: {before:,}')
+
+sns.boxplot(x=np.log1p(df['meter_reading']), ax=ax[1])
+ax[1].set_title(f'After Transformation\nOutliers: {after:,}')
+
+plt.tight_layout()
+plt.show()
+OUT 100 <Figure size 1500x500 with 2 Axes>
+CELL 101 outlier_summary = pd.DataFrame({
+    'Transformation': ['Before', 'After'],
+    'Number of Outliers': [before, after],
+    'Outliers (%)': [
+        before / len(df) * 100,
+        after / len(df) * 100
+    ]
+})
+
+outlier_summary.round(2)
+OUT 101   Transformation  Number of Outliers  Outliers (%)
+0         Before             2473655         12.24
+1          After               62648          0.31
+CELL 102 ## 4.5 Data Visualization
+CELL 103 # Select a single building and meter type
+series = df[
+    (df['building_id'] == 0) &
+    (df['meter'] == 0)
+].set_index('timestamp')['meter_reading'].sort_index()
+
+# Plot hourly energy consumption
+series.plot(figsize=(15, 5))
+
+plt.title('Hourly Electricity Consumption - Building 0')
+plt.ylabel('Meter Reading')
+plt.xlabel('Timestamp')
+plt.show()
+OUT 103 <Figure size 1500x500 with 1 Axes>
+CELL 104 # 5. Feature Engineering & Preprocessing
+CELL 105 # Target Column Analysis
+CELL 106 ### 1. outliers and distribution analysis
+CELL 107 # Plot distributions before and after transformation
+fig, ax = plt.subplots(1, 2, figsize=(15, 5))
+
+# Before transformation
+sns.histplot(df['meter_reading'], bins=100, ax=ax[0], kde=False)
+ax[0].set_title('Before Log Transformation')
+ax[0].set_xlabel('Meter Reading')
+
+# After transformation
+sns.histplot(np.log1p(df['meter_reading']), bins=100, ax=ax[1], kde=True)
+ax[1].set_title('After Log Transformation')
+ax[1].set_xlabel('Log Meter Reading')
+
+plt.tight_layout()
+plt.show()
+OUT 107 <Figure size 1500x500 with 2 Axes>
+CELL 108 print('Skewness before:', df['meter_reading'].skew())
+print('Skewness after:', df['meter_reading_log'].skew())
+OUT 108 Skewness before: 104.81131369454786
+
+OUT 108 
+CELL 109 # Function to count outliers using IQR
+def count_outliers(data):
+    Q1 = data.quantile(0.25)
+    Q3 = data.quantile(0.75)
+    IQR = Q3 - Q1
+
+    lower_bound = Q1 - 1.5 * IQR
+    upper_bound = Q3 + 1.5 * IQR
+
+    outliers = data[
+        (data < lower_bound) | (data > upper_bound)
+    ]
+
+    return len(outliers)
+
+
+# Calculate number of outliers
+before = count_outliers(df['meter_reading'])
+after = count_outliers(df['meter_reading_log'])
+
+# Plot boxplots
+fig, ax = plt.subplots(1, 2, figsize=(15, 5))
+
+sns.boxplot(x=df['meter_reading'], ax=ax[0])
+ax[0].set_title(f'Before Transformation\nOutliers: {before:,}')
+
+sns.boxplot(x=df['meter_reading_log'], ax=ax[1])
+ax[1].set_title(f'After Transformation\nOutliers: {after:,}')
+
+plt.tight_layout()
+plt.show()
+OUT 109 <Figure size 1500x500 with 2 Axes>
+CELL 110 outlier_summary = pd.DataFrame({
+    'Transformation': ['Before', 'After'],
+    'Number of Outliers': [before, after],
+    'Outliers (%)': [
+        before / len(df) * 100,
+        after / len(df) * 100
+    ]
+})
+
+outlier_summary.round(2)
+OUT 110   Transformation  Number of Outliers  Outliers (%)
+0         Before             2473655         12.24
+1          After               62648          0.31
+CELL 111 # Filter data for building ID 1 and electricity meter
+building_df = df[
+    (df['building_id'] == 1) &
+    (df['meter'] == 0)
+].sort_values('timestamp')
+
+# Plot
+plt.figure(figsize=(18, 5))
+
+sns.lineplot(
+    data=building_df,
+    x='timestamp',
+    y='meter_reading',
+    estimator=None,
+    linewidth=0.8
+)
+
+plt.title('Building 1 - Hourly Electricity Meter Readings (2016)')
+plt.xlabel('Timestamp')
+plt.ylabel('Meter Reading')
+plt.xlim(pd.Timestamp('2016-01-01'), pd.Timestamp('2017-01-01'))
+plt.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+OUT 111 <Figure size 1800x500 with 1 Axes>
+CELL 112 ### 2. correlation analysis
+CELL 113 # Select numerical features
+print(num_cols)
+
+# Calculate Pearson correlation
+corr_matrix = df[num_cols].corr()
+OUT 113 ['square_feet', 'floor_count', 'cloud_coverage', 'air_temperature', 'dew_temperature', 'precip_depth_1_hr', 'sea_level_pressure', 'wind_speed', 'meter_reading']
+
+CELL 114 plt.figure(figsize=(13, 10))
+
+mask = np.triu(
+    np.ones_like(corr_matrix, dtype=bool),
+    k=1
+)
+
+sns.heatmap(
+    corr_matrix,
+    mask=mask,
+    annot=True,
+    fmt='.2f',
+    cmap='coolwarm',
+    center=0,
+    vmin=-1,
+    vmax=1,
+    linewidths=0.5,
+    square=True
+)
+
+plt.title('Correlation Matrix')
+plt.tight_layout()
+plt.show()
+OUT 114 <Figure size 1300x1000 with 2 Axes>
+CELL 115 # Extract correlation with the target variable
+target_corr = (
+    corr_matrix['meter_reading']
+    .drop('meter_reading')
+    .sort_values()
+)
+plt.figure(figsize=(10, 6))
+
+ax = sns.barplot(
+    x=target_corr.values,
+    y=target_corr.index,
+    hue=target_corr.index,
+    palette='coolwarm',
+    legend=False
+)
+
+# Display correlation value for each feature
+for container in ax.containers:
+    ax.bar_label(
+        container,
+        fmt='%.4f',
+        padding=5,
+        fontsize=10
+    )
+
+plt.axvline(x=0, color='black', linewidth=1)
+plt.margins(x=0.2)
+
+plt.title('Feature Correlation with Meter Reading')
+plt.xlabel('Pearson Correlation Coefficient')
+plt.ylabel('Features')
+plt.tight_layout()
+plt.show()
+OUT 115 <Figure size 1000x600 with 1 Axes>
+CELL 116 ### 3. categorical feature analysis
+CELL 117 categorical_summary = pd.DataFrame({
+    'Feature': cat_cols,
+    'Number of Unique Values': [df[col].nunique() for col in cat_cols],
+    'Unique Values': [df[col].dropna().unique().tolist() for col in cat_cols]
+})
+
+categorical_summary
+OUT 117        Feature  Number of Unique Values  \
+0        meter                        4   
+1  primary_use                       16   
+
+                                       Unique Values  
+0                                       [0, 3, 1, 2]  
+1  [Education, Lodging/residential, Office, Enter...  
+CELL 118 for col in cat_cols:
+
+    print(f'Feature: {col}')
+
+    frequency = pd.DataFrame({
+        'Count': df[col].value_counts(),
+        'Percentage (%)': df[col].value_counts(normalize=True) * 100
+    })
+
+    display(frequency.round(2))
+OUT 118 Feature: meter
+
+OUT 118           Count  Percentage (%)
+meter                          
+0      12060910           59.66
+1       4182440           20.69
+2       2708713           13.40
+3       1264037            6.25
+OUT 118 Feature: primary_use
+
+OUT 118                                  Count  Percentage (%)
+primary_use                                           
+Education                      8165504           40.39
+Office                         4394864           21.74
+Entertainment/public assembly  2264917           11.20
+Lodging/residential            2146413           10.62
+Public services                1662826            8.23
+Healthcare                      398527            1.97
+Other                           242222            1.20
+Parking                         213796            1.06
+Manufacturing/industrial        125713            0.62
+Food sales and service          114090            0.56
+Retail                          112657            0.56
+Warehouse/storage               111861            0.55
+Services                         96519            0.48
+Technology/science               77627            0.38
+Utility                          56203            0.28
+Religious worship                32361            0.16
+CELL 119 meter_labels = {
+    0: 'Electricity',
+    1: 'Chilled Water',
+    2: 'Steam',
+    3: 'Hot Water'
+}
+CELL 120 for col in cat_cols:
+
+    counts = df[col].value_counts()
+
+    if col == 'meter':
+        counts = counts.rename(index=meter_labels)
+
+    plt.figure(figsize=(10, 7))
+
+    plt.pie(
+        counts,
+        autopct=lambda pct: f'{pct:.1f}%\n({pct * counts.sum() / 100:,.0f})',
+        startangle=90
+    )
+
+    plt.legend(
+        counts.index,
+        title=col,
+        loc='center left',
+        bbox_to_anchor=(1, 0.5)
+    )
+
+    plt.title(f'Distribution of {col} ({len(counts)} Categories)')
+    plt.tight_layout()
+    plt.show()
+OUT 120 <Figure size 1000x700 with 1 Axes>
+OUT 120 <Figure size 1000x700 with 1 Axes>
