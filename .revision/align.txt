@@ -1,0 +1,15 @@
+﻿import posixpath,re
+for i in range(1,11):
+ k=f'ppt/charts/chart{i}.xml';r=xml(k)
+ link=xml(f'ppt/charts/_rels/chart{i}.xml.rels')[0].get('Target')
+ x=files[posixpath.normpath(posixpath.join('ppt/charts',link))]
+ w=E.fromstring(zipfile.ZipFile(io.BytesIO(x)).read('xl/worksheets/sheet1.xml'))
+ cells={c.get('r'):c.findtext('{*}v') for c in w.findall('.//{*}c')}
+ for series in r.findall('.//{*}ser'):
+  v=series.find('{*}val');f=v.findtext('.//{*}f');col,idx=re.search(r'!\$([A-Z]+)\$(\d+)',f).groups()
+  for p in v.findall('.//{*}pt'):
+   old=p.find('{*}v');new=cells[col+str(int(idx)+int(p.get('idx')))]
+   assert abs(float(old.text)-float(new))<1e-10,(old.text,new)
+   old.text=new
+ put(k,r)
+

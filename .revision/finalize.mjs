@@ -1,0 +1,13 @@
+﻿import {Presentation,PresentationFile,FileBlob} from 'file:///C:/Users/PC/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/@oai/artifact-tool/dist/artifact_tool.mjs'
+import {defineLayoutSlot,fillLayoutSlot,addSlideNumber} from 'file:///C:/Users/PC/.codex/plugins/cache/openai-primary-runtime/presentations/26.1221.11919/skills/presentations/container_tools/native_layout_slots.mjs'
+import {makeSpeakerNotesParagraphs,finalizePresentation,applyPresentationChartFont} from 'file:///C:/Users/PC/.codex/plugins/cache/openai-primary-runtime/presentations/26.1221.11919/skills/presentations/container_tools/artifact_tool_utils.mjs'
+import fs from 'node:fs';import path from 'node:path'
+const json=f=>JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''))
+const N='#112F42',T='#007963',X='#225CC5',V='#7643B6',R='#CB2333',G='#496372',W='#FFFFFF',pale='#E4F5F0',F='Arial',fontPolicy={basis:'reference',families:[F,'Aptos'],referencePath:path.resolve('../capstone project/Presentation/Energy Consumption Prediction for Educational Buildings.pptx'),referenceSha256:'618ec11498355f45dab015cdba683ba5c8983aac0eaa0aa0ac543487b661c88e'},none={style:'solid',fill:'none',width:0}
+const candidatePath=path.resolve('candidate.pptx')
+
+const dir='C:/Users/PC/.codex/plugins/cache/openai-primary-runtime/presentations/26.1221.11919/skills/presentations/container_tools/',workspaceDir=path.resolve('..'),finalPath=path.resolve('../capstone project/Presentation/Energy Consumption Prediction for Educational Buildings - Revised.pptx')
+const result=await finalizePresentation({workspaceDir,candidatePath,finalPath,pythonExecutable:'C:/Users/PC/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe',integrityValidatorPath:dir+'inspect_presentation_package_integrity.py',layoutValidatorPath:dir+'inspect_presentation_layout_geometry.py',layoutArgs:['--expected-slide-size-emu','12192000,6858000','--validate-bullet-geometry',...[7,9,11,13,15].flatMap(n=>['--require-native-table-slide',String(n)])],explicitTotalSlideCount:17,maxTotalSlideCount:17,requestedContentSlideCount:16,requiredNativeChartOwnerSlides:[2,5,8,10,12,13,14],requiredNativeTableOwnerSlides:[7,9,11,13,15],fontPolicy,sourcePresentationPath:path.resolve('../capstone project/Presentation/Energy Consumption Prediction for Educational Buildings.pptx'),sourceTemplatePath:path.resolve('../capstone project/Presentation/Energy Consumption Prediction for Educational Buildings.pptx'),templateCoverTitle:{sourceShapeId:4,text:'Energy Consumption\nPrediction for\nEducational Buildings'},verifyArtifactToolImport:true,receiptPath:path.resolve('receipt.json')})
+console.log('Done')
+
+

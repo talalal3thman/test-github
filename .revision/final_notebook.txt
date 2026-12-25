@@ -1,0 +1,1231 @@
+CELL 0 # Hourly Energy Consumption Prediction for Educational Buildings Using Machine Learning and Deep Learning
+
+## 1. Project information
+
+**Talal Al Othman**  |  Data Science Bootcamp  |  **DSBPT4**  
+Capstone technical report · ASHRAE Great Energy Predictor III
+
+**Decision.** Select LightGBM for retrospective hourly estimates where recent meter data are available. It achieved **0.5319 RMSLE** on 1,350,594 common readings. The main operational risks are missing history, sharp load changes and extreme steam readings. Sections 7–10 verify the selection from saved results.
+CELL 1 ## 2. Introduction
+
+A campus can use electricity, chilled water, steam and hot water at the same hour. A single campus total can hide a sharp change in one service. The [ASHRAE Great Energy Predictor III data](https://www.kaggle.com/competitions/ashrae-energy-prediction/data) connect these measurements to building characteristics and hourly site weather. This project focuses on Education buildings and compares gradient-boosted trees with a recurrent neural network.
+CELL 2 ## 3. Problem Definition
+
+### 3.1 Problem Statement
+
+Educational buildings experience fluctuating energy demands due to changing weather conditions, occupancy levels, academic schedules, and building characteristics. These variations make it challenging for facilities managers and building services engineers to anticipate energy demand, identify unusual consumption patterns, and effectively plan operational costs.
+
+Without reliable energy consumption estimates, facilities management teams often rely on historical trends and reactive decision-making, limiting their ability to proactively manage energy demand and investigate inefficient operations.
+
+This project addresses these challenges by developing machine learning and deep learning models to predict hourly energy consumption at the building–meter level using building characteristics, weather conditions, temporal information, and historical consumption where applicable.
+
+### 3.2 Project Objectives
+
+- Develop predictive models to estimate hourly energy consumption for educational buildings.
+- Identify the key building, environmental, and temporal factors associated with energy demand.
+- Develop, optimize, and compare machine learning and deep learning models.
+- Select the best-performing model based on its predictive accuracy and ability to generalize to unseen time periods.
+- Support data-driven energy management, operational planning, and cost optimization.
+
+### 3.3 Target Audience and Use Cases
+
+| Target Audience | Use Case |
+|---|---|
+| Facilities Managers | Monitor expected energy demand and identify unusual consumption patterns. |
+| Building Services Engineers | Investigate deviations between actual and predicted energy consumption. |
+| Energy Managers | Support energy demand planning, budgeting, and operational decision-making. |
+| Sustainability Teams | Identify potential opportunities for energy efficiency improvements. |
+| Educational Institutions | Support data-driven facilities management and resource allocation. |
+
+### 3.4 Expected Outcome and Success Criteria
+
+The expected outcome is a trained and optimized predictive model capable of estimating hourly energy consumption for individual building–meter combinations using the available input features.
+
+The model's success is assessed based on its predictive accuracy, generalization to unseen time periods, and prediction coverage.
+
+| Evaluation Metric | Purpose |
+|---|---|
+| RMSLE | Primary evaluation metric used to compare and select models while accounting for differences in energy consumption magnitude. |
+| MAE | Measures the average absolute prediction error in the original recorded units. |
+| RMSE | Evaluates prediction error while penalizing large deviations more heavily. |
+| Prediction Coverage | Measures the proportion of genuine holdout observations for which the model can generate predictions. |
+
+The final model is selected based primarily on the lowest RMSLE across comparable holdout observations, while considering prediction coverage, generalization, and practical applicability.
+
+No predefined operational or financial performance threshold has been established. Therefore, success is assessed through comparative model performance and reliability on unseen data.
+CELL 3 ## 4. Data dictionary
+
+### 4.1 Meter readings and building metadata
+
+The [source inventory](EDA-ashare.ipynb) documents the original CSVs. Types below describe the processed fields. Recorded units follow the source convention of kWh or equivalent, with site 0 electricity in kBTU. Mixed-service statistics are numerical comparisons, not physical campus totals.
+
+| Feature | Data type | Unit | Description |
+|---|---|---|---|
+| building_id | Integer ID | — | Building key and LSTM embedding lookup |
+| meter | Categorical integer | — | 0 electricity, 1 chilled water, 2 steam, 3 hot water |
+| timestamp | Datetime | hour | Time key in the supplied calendar |
+| meter_reading | Float | recorded units | Measured target, training file only |
+| row_id | Integer ID | — | Competition test key |
+| site_id | Categorical integer | — | Site and weather lookup key |
+| primary_use | Category | — | Education throughout this subset |
+| square_feet | Integer | ft² | Building floor area |
+| year_built | Integer | year | Recorded or filled construction year |
+| floor_count | Integer | floors | Recorded or filled number of floors |
+| missing_floor_count_flag | Binary | 0/1 | Floor count originally missing |
+
+### 4.2 Weather and data quality
+
+| Feature | Data type | Unit | Description |
+|---|---|---|---|
+| air_temperature | Float | °C | Outdoor temperature |
+| dew_temperature | Float | °C | Dew point |
+| cloud_coverage | Float code | oktas | Cloud amount. Code 9 also occurs and should not be read as nine eighths. |
+| precip_depth_1_hr | Float | mm | Preceding hour precipitation, with negative codes in the supplied file |
+| sea_level_pressure | Float | hPa | Pressure adjusted to sea level |
+| wind_direction | Float | degrees | Compass direction |
+| wind_speed | Float | m/s | Wind speed |
+| relative_humidity | Float | % | Derived from temperature and dew point |
+| temp_diff_from_comfort | Float | °C | Absolute outdoor temperature difference from 21 °C |
+| is_synthetic_row | Binary | 0/1 | Inserted weather hour, independent of whether a meter reading exists |
+| air_temperature_was_missing, dew_temperature_was_missing, cloud_coverage_was_missing | Binary | 0/1 | Original field unavailable |
+| precip_depth_1_hr_was_missing, precip_was_missing | Binary | 0/1 | Duplicate precipitation flags. Only the first enters the models. |
+| sea_level_pressure_was_missing, wind_direction_was_missing, wind_speed_was_missing | Binary | 0/1 | Original field unavailable |
+
+### 4.3 Calendar and model features
+
+| Feature | Data type | Unit | Description |
+|---|---|---|---|
+| hour, day_of_week | Integer cycles | hour, day | 0–23 and Monday 0 through Sunday 6 |
+| month, day_of_year | Integer cycles | month, day | 1–12 and 1–365/366 |
+| season | Categorical integer | — | Winter 0, spring 1, summer 2, autumn 3 |
+| is_weekend, is_business_hours | Binary | 0/1 | Saturday/Sunday and weekdays 08:00–18:00 inclusive |
+| lag_24h, lag_72h, lag_168h | Float | recorded units | Same meter reading exactly 1, 3 or 7 days earlier |
+| rolling_mean_24h, rolling_mean_168h | Float | recorded units | Average of the preceding complete day or week |
+| rolling_std_24h | Float | recorded units | Sample standard deviation over the previous 24 hours |
+| hour_sin, hour_cos, day_of_week_sin, day_of_week_cos | Float | unitless | LSTM time cycles |
+| day_of_year_sin, day_of_year_cos, wind_direction_sin, wind_direction_cos | Float | unitless | LSTM annual and wind cycles |
+| site_id_0 … site_id_15 (except 8), meter_0 … meter_3 | Indicator | 0/1 | LSTM one-hot inputs |
+| log1p(meter_reading) | Float | log scale | Model response, excluded from predictors |
+
+CELL 4 ## 5. Data overview
+
+The report reads the two existing Parquet tables. The labelled year supplies development and holdout periods. The competition test data have no measured target. Section 14 lists the required files.
+CELL 5 import json
+from pathlib import Path
+
+import joblib
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import torch
+from sklearn.metrics import mean_absolute_error, root_mean_squared_error, root_mean_squared_log_error
+
+tree = Path('tree_results')
+lstm = Path('lstm_results')
+keys = ['building_id', 'meter', 'timestamp']
+meters = {0: 'Electricity', 1: 'Chilled water', 2: 'Steam', 3: 'Hot water'}
+blue, teal, orange = '#254c70', '#087e79', '#b84e23'
+sns.set_theme(style='whitegrid', rc={'figure.figsize': (9, 3.6), 'axes.titlelocation': 'left'})
+pd.set_option('display.max_columns', 45)
+
+train = pd.read_parquet('merged_data/train_merged.parquet')
+test = pd.read_parquet('merged_data/test_merged.parquet')
+for label, frame in [('Labelled', train), ('Competition test', test)]:
+    print(label, frame.shape, frame.timestamp.min(), 'to', frame.timestamp.max())
+    print(frame.building_id.nunique(), 'buildings,', frame.meter.nunique(), 'services,',
+          frame.groupby(['building_id', 'meter']).ngroups, 'meter series')
+    display(frame.head(3))
+    frame.info()
+    display(frame[['square_feet', 'air_temperature', 'wind_speed'] +
+                  (['meter_reading'] if label == 'Labelled' else [])].describe().round(2))
+del frame, test
+OUT 5 Labelled (8165504, 35) 2016-01-01 00:00:00 to 2016-12-31 23:00:00
+
+OUT 5 549 buildings, 4 services, 959 meter series
+
+OUT 5    building_id  meter           timestamp  meter_reading  hour  day_of_week  \
+0            0      0 2016-01-01 00:00:00            0.0     0            4   
+1            0      0 2016-01-01 01:00:00            0.0     1            4   
+2            0      0 2016-01-01 02:00:00            0.0     2            4   
+
+   month  day_of_year  is_weekend  is_business_hours  season  site_id  \
+0      1            1           0                  0       0        0   
+1      1            1           0                  0       0        0   
+2      1            1           0                  0       0        0   
+
+  primary_use  square_feet  year_built  floor_count  missing_floor_count_flag  \
+0   Education         7432        2008            2                         1   
+1   Education         7432        2008            2                         1   
+2   Education         7432        2008            2                         1   
+
+   air_temperature  cloud_coverage  dew_temperature  precip_depth_1_hr  \
+0        25.000000             6.0             20.0                0.0   
+1        24.400000             6.0             21.1               -1.0   
+2        22.799999             2.0             21.1                0.0   
+
+   sea_level_pressure  wind_direction  wind_speed  is_synthetic_row  \
+0         1019.700012             0.0         0.0                 0   
+1         1020.200012            70.0         1.5                 0   
+2         1020.200012             0.0         0.0                 0   
+
+   air_temperature_was_missing  cloud_coverage_was_missing  \
+0                            0                           0   
+1                            0                           1   
+2                            0                           0   
+
+   dew_temperature_was_missing  precip_depth_1_hr_was_missing  \
+0                            0                              1   
+1                            0                              0   
+2                            0                              0   
+
+   sea_level_pressure_was_missing  wind_direction_was_missing  \
+0                               0                           0   
+1                               0                           0   
+2                               0                           0   
+
+   wind_speed_was_missing  precip_was_missing  relative_humidity  \
+0                       0                   1          73.802513   
+1                       0                   0          81.864388   
+2                       0                   0          90.149086   
+
+   temp_diff_from_comfort  
+0                     4.0  
+1                     3.4  
+2                     1.8  
+OUT 5 <class 'pandas.DataFrame'>
+RangeIndex: 8165504 entries, 0 to 8165503
+Data columns (total 35 columns):
+ #   Column                          Dtype         
+---  ------                          -----         
+ 0   building_id                     int16         
+ 1   meter                           int8          
+ 2   timestamp                       datetime64[us]
+ 3   meter_reading                   float64       
+ 4   hour                            int8          
+ 5   day_of_week                     int8          
+ 6   month                           int8          
+ 7   day_of_year                     int16         
+ 8   is_weekend                      int8          
+ 9   is_business_hours               int8          
+ 10  season                          int8          
+ 11  site_id                         int8          
+ 12  primary_use                     category      
+ 13  square_feet                     int32         
+ 14  year_built                      int16         
+ 15  floor_count                     int8          
+ 16  missing_floor_count_flag        int8          
+ 17  air_temperature                 float32       
+ 18  cloud_coverage                  float32       
+ 19  dew_temperature                 float32       
+ 20  precip_depth_1_hr               float32       
+ 21  sea_level_pressure              float32       
+ 22  wind_direction                  float32       
+ 23  wind_speed                      float32       
+ 24  is_synthetic_row                int8          
+ 25  air_temperature_was_missing     int8          
+ 26  cloud_coverage_was_missing      int8          
+ 27  dew_temperature_was_missing     int8          
+ 28  precip_depth_1_hr_was_missing   int8          
+ 29  sea_level_pressure_was_missing  int8          
+ 30  wind_direction_was_missing      int8          
+ 31  wind_speed_was_missing          int8          
+ 32  precip_was_missing              int8          
+ 33  relative_humidity               float32       
+ 34  temp_diff_from_comfort          float32       
+dtypes: category(1), datetime64[us](1), float32(9), float64(1), int16(3), int32(1), int8(19)
+memory usage: 638.6 MB
+
+OUT 5        square_feet  air_temperature  wind_speed  meter_reading
+count   8165504.00       8165504.00  8165504.00     8165504.00
+mean     119998.78            16.34        3.29        4585.09
+std      104900.03            10.77        2.25      241006.93
+min        2010.00           -28.90        0.00           0.00
+25%       50567.00             9.40        2.10          25.12
+50%       91254.00            16.70        3.10         106.75
+75%      157723.00            24.40        4.60         368.25
+max      764237.00            47.20       19.00    21904700.00
+OUT 5 Competition test (16801680, 35) 2017-01-01 00:00:00 to 2018-12-31 23:00:00
+
+OUT 5 549 buildings, 4 services, 959 meter series
+
+OUT 5    row_id  building_id  meter  timestamp  hour  day_of_week  month  \
+0       0            0      0 2017-01-01     0            6      1   
+1       1            1      0 2017-01-01     0            6      1   
+2       2            2      0 2017-01-01     0            6      1   
+
+   day_of_year  is_weekend  is_business_hours  season  site_id primary_use  \
+0            1           1                  0       0        0   Education   
+1            1           1                  0       0        0   Education   
+2            1           1                  0       0        0   Education   
+
+   square_feet  year_built  floor_count  missing_floor_count_flag  \
+0         7432        2008            2                         1   
+1         2720        2004            2                         1   
+2         5376        1991            2                         1   
+
+   air_temperature  cloud_coverage  dew_temperature  precip_depth_1_hr  \
+0        17.799999             4.0             11.7                0.0   
+1        17.799999             4.0             11.7                0.0   
+2        17.799999             4.0             11.7                0.0   
+
+   sea_level_pressure  wind_direction  wind_speed  is_synthetic_row  \
+0         1021.400024           100.0         3.6                 0   
+1         1021.400024           100.0         3.6                 0   
+2         1021.400024           100.0         3.6                 0   
+
+   air_temperature_was_missing  cloud_coverage_was_missing  \
+0                            0                           0   
+1                            0                           0   
+2                            0                           0   
+
+   dew_temperature_was_missing  precip_depth_1_hr_was_missing  \
+0                            0                              1   
+1                            0                              1   
+2                            0                              1   
+
+   sea_level_pressure_was_missing  wind_direction_was_missing  \
+0                               0                           0   
+1                               0                           0   
+2                               0                           0   
+
+   wind_speed_was_missing  precip_was_missing  relative_humidity  \
+0                       0                   1          67.486206   
+1                       0                   1          67.486206   
+2                       0                   1          67.486206   
+
+   temp_diff_from_comfort  
+0                     3.2  
+1                     3.2  
+2                     3.2  
+OUT 5 <class 'pandas.DataFrame'>
+RangeIndex: 16801680 entries, 0 to 16801679
+Data columns (total 35 columns):
+ #   Column                          Dtype         
+---  ------                          -----         
+ 0   row_id                          int32         
+ 1   building_id                     int16         
+ 2   meter                           int8          
+ 3   timestamp                       datetime64[us]
+ 4   hour                            int8          
+ 5   day_of_week                     int8          
+ 6   month                           int8          
+ 7   day_of_year                     int16         
+ 8   is_weekend                      int8          
+ 9   is_business_hours               int8          
+ 10  season                          int8          
+ 11  site_id                         int8          
+ 12  primary_use                     category      
+ 13  square_feet                     int32         
+ 14  year_built                      int16         
+ 15  floor_count                     int8          
+ 16  missing_floor_count_flag        int8          
+ 17  air_temperature                 float32       
+ 18  cloud_coverage                  float32       
+ 19  dew_temperature                 float32       
+ 20  precip_depth_1_hr               float32       
+ 21  sea_level_pressure              float32       
+ 22  wind_direction                  float32       
+ 23  wind_speed                      float32       
+ 24  is_synthetic_row                int8          
+ 25  air_temperature_was_missing     int8          
+ 26  cloud_coverage_was_missing      int8          
+ 27  dew_temperature_was_missing     int8          
+ 28  precip_depth_1_hr_was_missing   int8          
+ 29  sea_level_pressure_was_missing  int8          
+ 30  wind_direction_was_missing      int8          
+ 31  wind_speed_was_missing          int8          
+ 32  precip_was_missing              int8          
+ 33  relative_humidity               float32       
+ 34  temp_diff_from_comfort          float32       
+dtypes: category(1), datetime64[us](1), float32(9), int16(3), int32(2), int8(19)
+memory usage: 1.2 GB
+
+OUT 5        square_feet  air_temperature   wind_speed
+count  16801680.00      16801680.00  16801680.00
+mean     119177.08            15.89         3.31
+std      104220.94            11.09         2.23
+min        2010.00           -28.10         0.00
+25%       49662.00             8.60         2.10
+50%       91254.00            16.10         3.10
+75%      157723.00            23.90         4.60
+max      764237.00            48.30        24.20
+CELL 6 The 2016 table has 8,165,504 measured rows and the 2017–2018 test table has 16,801,680 rows. Both cover 549 buildings and 959 building–meter series across four services. The hourly grid contains gaps in 2016. Complete columns do not imply continuous meter histories. Keeping the three keys together prevents a change in service from being treated as a change in one load.
+
+## 6. Project methodology
+
+### 6.1 Overall project workflow
+
+Read each row from left to right. The [tree](tree_based_models.ipynb) and [LSTM](modeling.ipynb) notebooks contain the implementation.
+CELL 7 from matplotlib.patches import FancyBboxPatch
+
+def workflow(title, steps):
+    # Four stages per row keep each caption readable in the notebook.
+    rows = (len(steps) + 3) // 4
+    fig, ax = plt.subplots(figsize=(12, rows * 1.12))
+    ax.set(xlim=(0, 4), ylim=(0, rows))
+    ax.axis('off')
+    ax.set_title(title, fontweight='bold')
+    for i, step in enumerate(steps):
+        x = i % 4
+        y = rows - 1 - i // 4
+        color = [blue, teal, '#43546b', '#82452b'][i // 4]
+        ax.add_patch(FancyBboxPatch((x + .02, y + .08), .86, .8,
+                     boxstyle='round,pad=0.015,rounding_size=0.06', color=color))
+        ax.text(x + .45, y + .48, f'{i+1:02d}  {step}', ha='center', va='center',
+                color='white', fontsize=10)
+        if x < 3 and i + 1 < len(steps):
+            ax.text(x + .95, y + .48, '→', ha='center', va='center', color=blue)
+    plt.show()
+
+workflow('Project  /  From meter observations to model review', [
+    'Raw CSVs', 'Source EDA', 'Clean records', 'Prepare weather',
+    'Join tables', 'Create features', 'Prepare inputs', 'Train and tune',
+    'Compare models', 'Select model', 'Evaluate errors', 'Explain estimates'])
+OUT 7 <Figure size 1200x336 with 1 Axes>
+CELL 8 ### 6.2 Shared preprocessing and feature engineering
+
+| Stage | What the project did |
+|---|---|
+| [Source checks](EDA-ashare.ipynb) and [building records](building_meta.ipynb) | Checked duplicates and missing fields, selected educational buildings and used grouped estimates for missing floor counts and construction years. A flag identifies missing floor counts. |
+| [Weather](weather_2.ipynb) | Restored missing site hours, marked inserted rows and missing fields, and filled weather gaps using methods including interpolation and backward filling. Derived humidity and temperature differences were available to the tree workflow. |
+| [Meter records](train_2.ipynb) | Created calendar fields including hour, weekday and business hours. Kept measured zeros and left missing readings absent to avoid inventing energy demand. |
+| Alignment | Joined building attributes by building ID and weather by site and timestamp. Ordered hours within each building and meter so histories respect gaps and service boundaries. |
+| Target | Used log(1 + reading) to retain zeros and reduce the influence of large loads. The inverse, expm1, returns estimates to recorded units. |
+| Evaluation | Reserved January–October 2016 for development and November–December for holdout evaluation. Coverage uses the 1,379,020 observed holdout rows as its denominator. Both workflows use supplied target-hour weather. |
+
+## 7. Model development and architecture
+
+RMSLE summarizes errors in log(1 + reading). MAE gives the average absolute miss in recorded units, while RMSE gives more weight to large misses. Lower values indicate smaller errors. The following checks load saved configurations and predictions without fitting models.
+CELL 9 meta = json.loads((tree / 'tree_model_metadata.json').read_text())
+network = json.loads((lstm / 'model.json').read_text())
+tree_scores = pd.read_csv(tree / 'tree_model_metrics.csv').set_index('model')
+cv = pd.read_csv(lstm / 'cross_validation.csv')
+selection = pd.read_csv(lstm / 'model_comparison.csv').set_index('model')
+lstm_summary = pd.read_csv(lstm / 'holdout_summary.csv').iloc[0]
+saved_match = pd.read_csv(lstm / 'matched_holdout.csv').set_index('model')
+pred = pd.read_parquet(tree / 'tree_model_holdout_predictions.parquet')
+recurrent = pd.read_parquet(lstm / 'holdout_predictions.parquet')
+
+# Verify each fitted tree against its own saved configuration and CV record.
+models = {}
+fold_scores = {}
+for name in tree_scores.index:
+    model = joblib.load(tree / f'{name.lower()}_model.pkl')
+    models[name] = model
+    assert list(model.feature_names_in_) == meta['features']
+    search = pd.read_csv(tree / f'{name.lower()}_cv_results.csv')
+    best = search.loc[search.rank_test_score.idxmin()]
+    for param, value in meta['best_params'][name].items():
+        assert model.get_params()[param] == value == best['param_' + param]
+    fold_scores[name] = [best[f'fold_{i}_RMSLE'] for i in range(1, 4)]
+    assert np.isclose(np.mean(fold_scores[name]), tree_scores.loc[name, 'cv_mean_RMSLE'])
+
+# Only the network weights are needed for an architecture check. Use saved outputs for scoring.
+weights = torch.load(lstm / 'weights.pt', map_location='cpu', weights_only=True)
+assert weights['memory.weight_ih_l0'].shape == (4 * network['config']['hidden'], len(network['features']))
+assert network['model'] == selection.mean_RMSLE.idxmin()
+assert np.isclose(lstm_summary.RMSLE, root_mean_squared_log_error(recurrent.meter_reading, recurrent.prediction))
+assert tree_scores.RMSLE.idxmin() == saved_match.matched_RMSLE.idxmin() == 'LightGBM'
+winner = models['LightGBM']
+
+# Check growth settings and the actual fitted ensemble sizes.
+booster = models['XGBoost'].get_booster()
+params = json.loads(booster.save_config())['learner']['gradient_booster']['tree_train_param']
+assert params['grow_policy'] == 'depthwise' and booster.num_boosted_rounds() == 200
+assert winner.booster_.params['boosting_type'] == 'gbdt'
+assert winner.booster_.params['max_depth'] == -1 and winner.booster_.num_trees() == 1500
+assert winner.importance_type == 'split'
+cfg = network['config']
+tuned = pd.read_csv(lstm / 'optuna_best_params.csv').iloc[0]
+for key, value in cfg.items():
+    np.testing.assert_allclose(value, tuned[key])
+assert cfg['length'] == 24 and cfg['layers'] == 2 and len(network['features']) == 39
+assert weights['memory.weight_ih_l1'].shape == (512, 128)
+assert weights['identity.weight'].shape == (len(network['building_codes']) + 1, 16)
+assert weights['head.0.weight'].shape == (128, 144)
+assert weights['head.3.weight'].shape == (1, 128)
+CELL 10 def metrics(actual, estimate):
+    return {'RMSLE': root_mean_squared_log_error(actual, estimate),
+            'MAE': mean_absolute_error(actual, estimate),
+            'RMSE': root_mean_squared_error(actual, estimate),
+            'Observations': len(actual)}
+
+# Align calendar labels already prepared in the source file by unique key.
+calendar = ['month', 'hour', 'is_weekend', 'is_business_hours']
+source = train.loc[train.timestamp >= '2016-11-01', keys + ['meter_reading'] + calendar]
+source = source.set_index(keys)
+assert source.index.is_unique
+assert len(source) == meta['holdout_total'] == lstm_summary.total
+for frame in [pred, recurrent]:
+    assert not frame.duplicated(keys).any()
+    reference = source.loc[pd.MultiIndex.from_frame(frame[keys]), 'meter_reading']
+    np.testing.assert_array_equal(reference, frame.meter_reading)
+
+def compare(frame, column, name):
+    return {'Model': name, **metrics(frame.meter_reading, frame[column])}
+
+original = pd.DataFrame([
+    compare(pred, 'xgboost_prediction', 'XGBoost'),
+    compare(pred, 'lightgbm_prediction', 'LightGBM'),
+    compare(recurrent, 'prediction', 'LSTM')
+]).set_index('Model')
+for name in tree_scores.index:
+    np.testing.assert_allclose(original.loc[name], tree_scores.loc[name, ['RMSLE','MAE','RMSE','observations']])
+
+original['Coverage %'] = 100 * original.Observations / len(source)
+original['CV RMSLE'] = [tree_scores.loc['XGBoost','cv_mean_RMSLE'],
+                        tree_scores.loc['LightGBM','cv_mean_RMSLE'], selection.loc['Optuna','mean_RMSLE']]
+
+assert original.loc['LSTM','Observations'] == lstm_summary.evaluated
+assert np.isclose(original.loc['LSTM','Coverage %'], lstm_summary.coverage_percent)
+assert np.isclose(original.loc['LightGBM','Coverage %'], meta['holdout_retained_percent'])
+report = original[['CV RMSLE','RMSLE','MAE','RMSE','Coverage %','Observations']].rename(
+    columns={'RMSLE':'Holdout RMSLE', 'Coverage %':'Prediction coverage (%)'})
+
+def scores(names):
+    display(report.loc[names].style.format(precision=4, thousands=',',
+            formatter={'Observations':'{:,}', 'Prediction coverage (%)':'{:.2f}'}))
+CELL 11 ### 7.1 XGBoost
+
+#### 7.1.1 Model description
+
+XGBoost adds regression trees one at a time. Each new tree uses gradients of the loss to correct errors left by the ensemble. Thresholds can capture interactions such as a different response to warm weather during business hours.
+
+#### 7.1.2 Inputs and preprocessing
+
+| Group | Count | Inputs |
+|---|---:|---|
+| Building and service | 7 | Building, site and meter codes, area, construction year, floors and missing-floor flag |
+| Calendar | 7 | Hour, weekday, month, day of year, weekend, business hours and season |
+| Weather | 17 | Air and dew temperatures, cloud, rain, pressure, wind direction and speed, seven missing flags, inserted-hour flag, humidity and comfort difference |
+| Consumption | 6 | Readings 24, 72 and 168 hours ago, prior 24-hour mean and standard deviation, prior 168-hour mean |
+
+The 37 inputs keep their numeric scales because tree splits depend on ordering. The target is log(1 + meter reading). At hour *t*, history extends only through *t − 1*, including readings already observed during holdout. Exact hourly indexing prevents a gap from shifting a lag. Both daily statistics require a complete prior day, and the 24- and 168-hour lags must exist. A missing 72-hour lag or incomplete weekly mean can pass through as missing.
+
+#### 7.1.3 Architecture
+
+The fitted booster uses depth-wise growth, prioritizing shallower nodes. Each tree receives the same row. The arrows track the running log estimate, with the learning rate already included in each saved correction.
+CELL 12 workflow('XGBoost  /  Depth-wise growth to depth 4', [
+    '37 features', 'Initial log estimate', 'Add tree 1\ncorrection', 'Add tree 2\ncorrection',
+    'Add trees 3–200\nin sequence', 'Combined log score', 'Floor at 0\nthen expm1', 'Hourly reading'])
+OUT 12 <Figure size 1200x224 with 1 Axes>
+CELL 13 #### 7.1.4 Hyperparameter optimization
+
+RandomizedSearchCV evaluated two configurations on a 5% sample restored to chronological order. Training expanded before three consecutive 30-day validation blocks starting 3 August, 2 September and 2 October. Selection minimized mean log-scale MSE. Reported CV RMSLE averages the three fold roots. Both trees were refitted on all 6,479,422 eligible development rows.
+CELL 14 purposes = {'n_estimators':'Number of additive trees', 'learning_rate':'Shrink each correction',
+            'max_depth':'Limit split depth', 'num_leaves':'Cap terminal regions per tree',
+            'min_child_samples':'Minimum samples per leaf (approximate)',
+            'reg_alpha':'L1 penalty on leaf weights'}
+
+def tree_settings(name):
+    rows = [(key, str(value), purposes[key]) for key, value in meta['best_params'][name].items()]
+    display(pd.DataFrame(rows, columns=['Hyperparameter','Selected value','Purpose']).set_index('Hyperparameter'))
+
+tree_settings('XGBoost')
+OUT 14                Selected value                   Purpose
+Hyperparameter                                         
+n_estimators              200  Number of additive trees
+max_depth                   4         Limit split depth
+learning_rate            0.05    Shrink each correction
+CELL 15 #### 7.1.5 Model performance
+CELL 16 scores(['XGBoost'])
+OUT 16 <pandas.io.formats.style.Styler at 0x2b731c59a90>
+CELL 17 Holdout RMSLE was 0.5697, below the sampled CV mean of 0.5977. The large gap between MAE and RMSE signals a long tail of errors.
+CELL 18 #### 7.1.6 Does XGBoost generalize?
+
+**How to read the bars.** Shorter means less error. Blue shows how well the final model fits familiar data (95,484 eligible readings from 100,000 sampled rows). Orange shows how well it predicts later hours in November and December. Teal shows three earlier validation periods, each with its own smaller training set. Only the blue and orange scores apply the zero floor.
+CELL 19 def add_lag_features(df):
+    for hours in [24, 72, 168]:
+        df[f"lag_{hours}h"] = df["meter_reading"].shift(hours)
+    return df
+
+
+def add_rolling_features(df):
+    past = df["meter_reading"].shift(1)
+    df["rolling_mean_24h"] = past.rolling(24).mean()
+    df["rolling_std_24h"] = past.rolling(24).std()
+    df["rolling_mean_168h"] = past.rolling(168).mean()
+    return df
+
+
+def tree_training_scores():
+    # Sample target rows once, while retaining the full history for feature reconstruction.
+    feature_names = meta['features']
+    history_names = feature_names[-6:]
+    raw_columns = list(dict.fromkeys(keys + ['meter_reading'] + feature_names[:-6]))
+    development = train.loc[train.timestamp < meta['holdout'][0], raw_columns]
+    sampled_index = development.sample(n=min(100_000, len(development)), random_state=42).index
+    sampled_rows = []
+    for _, group in development.groupby(['building_id', 'meter'], sort=False):
+        sampled = group.index.isin(sampled_index)
+        if not sampled.any():
+            continue
+        rows = group.set_index('timestamp').sort_index()
+        hourly = rows[['meter_reading']].asfreq('h')
+        hourly = add_rolling_features(add_lag_features(hourly))
+        targets = group.loc[sampled].set_index('timestamp')
+        targets[history_names] = hourly.loc[targets.index, history_names].astype('float32')
+        sampled_rows.append(targets.dropna(subset=meta['required_history']))
+
+    evaluation = pd.concat(sampled_rows, ignore_index=True)
+    print(f'Training score sample: {len(evaluation):,} eligible readings')
+    actual_log = np.log1p(evaluation.meter_reading.to_numpy(dtype='float64'))
+    return {
+        name: root_mean_squared_error(actual_log, np.maximum(model.predict(evaluation[feature_names]), 0))
+        for name, model in models.items()
+    }
+
+
+training_rmsle = tree_training_scores()
+
+
+def plot_split_errors(name, training_error, validation_errors, training_label='Training sample'):
+    labels = [training_label] + [f'CV fold {fold}' for fold in range(1, len(validation_errors) + 1)] + ['Holdout']
+    values = [training_error, *validation_errors, original.loc[name, 'RMSLE']]
+    fig, ax = plt.subplots(figsize=(8.5, 3.6), constrained_layout=True)
+    bars = ax.bar(labels, values, color=[blue, *([teal] * len(validation_errors)), orange], width=.65)
+    ax.bar_label(bars, fmt='%.4f', padding=4)
+    ax.set(title=f'{name} | Error by data split', ylabel='Root mean squared log error',
+           ylim=(0, max(values) * 1.2))
+    ax.grid(axis='x', visible=False)
+    plt.show()
+
+
+plot_split_errors('XGBoost', training_rmsle['XGBoost'], fold_scores['XGBoost'])
+OUT 19 Training score sample: 95,484 eligible readings
+
+OUT 19 <Figure size 850x360 with 1 Axes>
+CELL 20 **XGBoost generalizes consistently over these months.** Training and holdout RMSLE are nearly identical (0.5699 and 0.5697). There is little evidence of overfitting. LightGBM achieved lower error on both sets, suggesting XGBoost may have missed some patterns. The small gap alone cannot establish underfitting.
+
+### 7.2 LightGBM
+
+#### 7.2.1 Model description
+
+LightGBM also adds gradient-based corrections. It groups continuous values into histogram bins to reduce split-search work on millions of rows. Within a tree it splits the leaf offering the largest improvement, which can produce deeper branches in some regions.
+
+#### 7.2.2 Inputs and preprocessing
+
+LightGBM used the same 37 unscaled inputs, gap rules, observed history and log target as XGBoost in Section 7.1.2. Both therefore predict the same holdout rows.
+
+#### 7.2.3 Architecture
+
+The fitted LightGBM booster uses standard GBDT with a 63-leaf cap and no explicit depth limit. Its [leaf-wise rule](https://lightgbm.readthedocs.io/en/stable/Features.html) can expand one branch again while a shallower leaf remains open. XGBoost prioritizes depth levels here.
+CELL 21 workflow('LightGBM  /  Leaf-wise growth within each tree', [
+    '37 features', 'Initial log estimate', 'Tree 1\nSplit best leaf', 'Repeat to stopping\nor 63 leaves',
+    'Add corrections\nthrough tree 1,500', 'Combined log score', 'Floor at 0\nthen expm1', 'Hourly reading'])
+OUT 21 <Figure size 1200x224 with 1 Axes>
+CELL 22 #### 7.2.4 Hyperparameter optimization
+
+The same chronological folds and scoring rule applied to 15 randomized configurations on a 30% sample. This gave LightGBM a larger search budget.
+CELL 23 tree_settings('LightGBM')
+OUT 23                   Selected value                                 Purpose
+Hyperparameter                                                          
+reg_alpha                    0.1              L1 penalty on leaf weights
+num_leaves                    63           Cap terminal regions per tree
+n_estimators                1500                Number of additive trees
+min_child_samples            100  Minimum samples per leaf (approximate)
+learning_rate               0.07                  Shrink each correction
+CELL 24 #### 7.2.5 Model performance
+CELL 25 scores(['LightGBM'])
+OUT 25 <pandas.io.formats.style.Styler at 0x2b72d146c10>
+CELL 26 RMSLE fell from a validation mean of 0.5527 to 0.5319 on the holdout. An average absolute error of 709 recorded units hides substantial variation by service, examined in Chapter 9.
+CELL 27 #### 7.2.6 Does LightGBM generalize?
+
+**How to read the bars.** Compare the blue training sample with the orange holdout. A taller orange bar means more error on later hours. The three teal bars show how much validation error varied across earlier periods.
+CELL 28 plot_split_errors('LightGBM', training_rmsle['LightGBM'], fold_scores['LightGBM'])
+OUT 28 <Figure size 850x360 with 1 Axes>
+CELL 29 **LightGBM shows some signs of overfitting, but still generalizes best on this holdout.** RMSLE rose from 0.4191 on the training sample to 0.5319 on later readings, about 27% higher. Seasonal changes could also contribute to that gap.
+
+The holdout score falls within the validation range (0.5023–0.6083) and beats both alternatives on the same readings. There is little evidence of broad underfitting. This result supports hourly use with recent meter history. Performance on new buildings or another year remains untested.
+
+### 7.3 Long short-term memory (LSTM)
+
+#### 7.3.1 Model description
+
+An LSTM uses gates to retain, update and retrieve information as it reads successive hours. It can learn how recent weather and daily schedules relate to demand without manually constructed energy lags. It cannot directly observe a sudden change in the meter's recent operating level here.
+
+#### 7.3.2 Inputs and preprocessing
+
+| Hourly channels | Count | Preparation within each fold |
+|---|---:|---|
+| Air and dew temperatures | 2 | Standardize using training means and standard deviations |
+| Wind speed | 1 | Robust scaling with median and interquartile range |
+| Floor area and precipitation | 2 | Replace negative rain codes with missing values and fill rain gaps with the training median. Apply log1p and standardize both fields. |
+| Site and meter | 19 | One-hot encode 15 sites and four services |
+| Hour, weekday, day of year and wind direction | 8 | Sine and cosine pairs preserve wraparound |
+| Indicators | 7 | Weekend, business hours and five weather missingness flags |
+
+Each fold fitted its transformations on training data. A window ends at the target hour in a single building–meter series. Missing observations break continuity because filling them would create artificial measured intervals. The 12-, 24- and 48-hour candidates shared endpoints eligible for 48 hours during tuning. The final model uses 24 consecutive hours and predicts log(1 + reading).
+
+#### 7.3.3 Architecture
+
+For batch size **B**, the upper branch reads 39 channels per hour. Its final hidden state summarizes the day. The lower branch looks up one learned vector per building, so a stable building characteristic need only enter once. Code zero is reserved for padding. The head joins both representations and applies dropout during training only.
+CELL 30 fig, ax = plt.subplots(figsize=(12, 4.5))
+ax.set(xlim=(0, 12), ylim=(0, 4.5))
+ax.axis('off')
+
+def block(x, y, label, color=blue):
+    ax.add_patch(FancyBboxPatch((x-1.29, y-.42), 2.58, .84, color=color,
+                                boxstyle='round,pad=0.03,rounding_size=0.08'))
+    ax.text(x, y, label, ha='center', va='center', color='white', fontsize=10)
+
+def arrow(start, end):
+    ax.annotate('', xy=end, xytext=start, arrowprops=dict(arrowstyle='->', color=blue, lw=1.6))
+
+block(1.5, 3.8, 'Hourly inputs\nB × 24 × 39')
+block(4.5, 3.8, 'LSTM 1 · 128 units\nB × 24 × 128')
+block(7.5, 3.8, 'LSTM 2 · final state\nB × 128')
+block(1.5, 2.3, 'Building code · B', teal)
+block(4.5, 2.3, 'Embedding · 549 × 16\nB × 16', teal)
+block(7.5, 2.3, 'Concatenate\nB × 144', teal)
+block(10.5, 2.3, 'Dense + ReLU\nB × 128')
+block(10.5, .8, 'Dropout · 1.95%\nB × 128')
+block(7.5, .8, 'Dense + Softplus\nB × 1')
+block(4.5, .8, 'Log reading · B\nApply expm1', teal)
+block(1.5, .8, 'Hourly reading · B', teal)
+for y, starts in [(3.8,[1.5,4.5]), (2.3,[1.5,4.5,7.5])]:
+    for x in starts:
+        arrow((x+1.32,y), (x+1.68,y))
+for x in [10.5,7.5,4.5]:
+    arrow((x-1.32,.8), (x-1.68,.8))
+arrow((7.5,3.35), (7.5,2.75))
+arrow((10.5,1.85), (10.5,1.25))
+plt.show()
+OUT 30 <Figure size 1200x450 with 1 Axes>
+CELL 31 #### 7.3.4 Hyperparameter optimization
+
+Optuna ran ten TPE trials on the first split with median pruning and an eight-epoch cap. The baseline and selected configuration then used three expanding splits with 45-day validation periods beginning 19 June, 3 August and 17 September. Each fold used 98,304 training endpoints and 32,768 validation endpoints for stopping. Training restored the best validation weights after three epochs without improvement or at the 20-epoch limit.
+
+Scoring the full eligible validation period reused the stopping subset. The first period also informed tuning. The median best epoch supplied an update budget that translated to one full epoch on 6,650,737 development sequences.
+CELL 32 settings = [
+    ('Sequence length', cfg['length'], 'Hours of context'),
+    ('Hidden size', cfg['hidden'], 'Units per recurrent layer'),
+    ('LSTM layers', cfg['layers'], 'Recurrent depth'),
+    ('Building embedding', cfg['embedding'], 'Values per building'),
+    ('Dense width', cfg['dense'], 'Combined representation'),
+    ('Dropout', cfg['dropout'], 'Probability of masking a head activation'),
+    ('Learning rate', cfg['lr'], 'Update step size'),
+    ('Batch size', cfg['batch'], 'Sequences per update'),
+    ('Weight decay', cfg['decay'], 'Regularize weights')]
+fixed = [('Hourly features', len(network['features']), 'Encoded input width'),
+         ('Optimizer', 'AdamW', 'Adaptive updates with weight decay'),
+         ('Loss', 'MSE', 'Squared error on log readings'),
+         ('Output activation', 'Softplus', 'Keep log predictions positive')]
+rows = [(key, f'{value:.6g}' if isinstance(value,float) else str(value), purpose, status)
+        for status, group in [('Tuned', settings), ('Fixed', fixed)] for key,value,purpose in group]
+display(pd.DataFrame(rows, columns=['Hyperparameter','Selected value','Purpose','Status']).set_index('Hyperparameter'))
+OUT 32                    Selected value                                   Purpose  \
+Hyperparameter                                                                
+Sequence length                24                          Hours of context   
+Hidden size                   128                 Units per recurrent layer   
+LSTM layers                     2                           Recurrent depth   
+Building embedding             16                       Values per building   
+Dense width                   128                   Combined representation   
+Dropout                 0.0195155  Probability of masking a head activation   
+Learning rate          0.00252127                          Update step size   
+Batch size                    256                      Sequences per update   
+Weight decay          1.96343e-06                        Regularize weights   
+Hourly features                39                       Encoded input width   
+Optimizer                   AdamW        Adaptive updates with weight decay   
+Loss                          MSE             Squared error on log readings   
+Output activation        Softplus             Keep log predictions positive   
+
+                   Status  
+Hyperparameter             
+Sequence length     Tuned  
+Hidden size         Tuned  
+LSTM layers         Tuned  
+Building embedding  Tuned  
+Dense width         Tuned  
+Dropout             Tuned  
+Learning rate       Tuned  
+Batch size          Tuned  
+Weight decay        Tuned  
+Hourly features     Fixed  
+Optimizer           Fixed  
+Loss                Fixed  
+Output activation   Fixed  
+CELL 33 #### 7.3.5 Model performance
+CELL 34 scores(['LSTM'])
+OUT 34 <pandas.io.formats.style.Styler at 0x2b88fea9090>
+CELL 35 
+
+Tuning reduced mean validation RMSLE from 1.2084 to 1.1623 (3.82%). Holdout RMSLE reached 1.6308 at nearly 99% coverage.
+CELL 36 #### 7.3.6 Does the LSTM generalize?
+
+**How to read the bars.** Compare the orange holdout with the three teal validation periods. Lower is better. Blue summarizes batches while the network was still learning, so it cannot measure the final model’s training error directly.
+CELL 37 final_history = pd.read_csv(lstm / 'final_training.csv').sort_values('epoch')
+selected_folds = cv.loc[cv.model.eq(network['model'])].sort_values('fold')
+plot_split_errors(
+    'LSTM', np.sqrt(final_history.train_mse.iloc[-1]),
+    selected_folds.RMSLE.to_list(), training_label='Training loss\n(last epoch)'
+)
+OUT 37 <Figure size 850x360 with 1 Axes>
+CELL 38 **The LSTM generalized poorly to November and December.** Holdout RMSLE (1.6308) exceeded every validation score (1.0538–1.2544). The curves below help identify when additional training stopped helping.
+
+**How to read the curves.** Each panel covers one validation period. Moving right means more passes through the training examples. Lower means smaller errors. Blue tracks training and orange tracks a validation sample. The dashed line marks the checkpoint kept by early stopping.
+CELL 39 fig, axes = plt.subplots(1, 3, figsize=(12, 3.3), sharey=True, constrained_layout=True)
+for fold, ax in zip(selected_folds.itertuples(index=False), axes):
+    history = pd.read_csv(lstm / f'fold_{fold.fold}_{fold.model}.csv')
+    ax.plot(history.epoch, np.sqrt(history.train_mse), color=blue, label='Training batches')
+    ax.plot(history.epoch, np.sqrt(history.val_mse), color=orange, label='Stopping sample')
+    ax.axvline(fold.best_epoch, color=teal, ls='--', label='Selected epoch')
+    ax.set(title=f'Fold {fold.fold}', xlabel='Epoch')
+axes[0].set_ylabel('Root mean squared log error')
+axes[0].legend(fontsize=8)
+plt.show()
+OUT 39 <Figure size 1200x330 with 3 Axes>
+CELL 40 **The folds show signs of overfitting after epochs 6, 10 and 6.** Training error kept falling while validation error fluctuated above its best value. Early stopping kept the better checkpoints. The final network trained for just one full pass on more data. Its weaker holdout result could reflect seasonal changes or insufficient training, so its exact fit remains uncertain.
+
+## 8. Model comparison and final selection
+
+### 8.1 Optimized models on their original holdouts
+
+Each row uses its own eligible observations. CV periods and sampling budgets differ, so use CV to understand development performance within each workflow. LSTM MAE and RMSE are calculated from saved predictions.
+
+**How to read it.** Compare bars within each panel. Shorter is better for the three error measures. Taller coverage means more hours received a prediction.
+CELL 41 scores(report.index)
+fig, axes = plt.subplots(2, 2, figsize=(11, 6), constrained_layout=True)
+for ax, metric in zip(axes.flat, ['Holdout RMSLE','MAE','RMSE','Prediction coverage (%)']):
+    data = report[metric]
+    bars = ax.bar(data.index, data, color=[blue,teal,orange], width=.6)
+    labels = [f'{v:.4f}' if metric == 'Holdout RMSLE' else f'{v:,.2f}' for v in data]
+    ax.bar_label(bars, labels=labels, padding=3)
+    ax.set(title=metric, ylim=(0, data.max()*1.18))
+    ax.grid(axis='x', visible=False)
+plt.show()
+OUT 41 <pandas.io.formats.style.Styler at 0x2b731dcee90>
+OUT 41 <Figure size 1100x600 with 4 Axes>
+CELL 42 LightGBM has the lowest RMSLE and RMSE, XGBoost the lowest MAE and the LSTM the widest coverage.
+
+### 8.2 Fair comparison on common observations
+
+A continuous day can exist even when last week's lag is missing. For the primary comparison, join predictions by building, meter and hour and verify that every actual reading agrees.
+CELL 43 matched = pred.merge(recurrent[keys + ['meter_reading','prediction']], on=keys,
+                     how='inner', validate='one_to_one', suffixes=('', '_lstm'))
+np.testing.assert_array_equal(matched.meter_reading, matched.meter_reading_lstm)
+columns = {'XGBoost':'xgboost_prediction', 'LightGBM':'lightgbm_prediction', 'LSTM':'prediction'}
+for col in columns.values():
+    assert np.isfinite(matched[col]).all() and matched[col].ge(0).all()
+
+common = pd.DataFrame([compare(matched, col, name) for name, col in columns.items()]).set_index('Model')
+np.testing.assert_allclose(common.RMSLE, saved_match.loc[common.index, 'matched_RMSLE'])
+assert saved_match.observations.eq(len(matched)).all()
+display(common.style.format({'RMSLE':'{:.5f}', 'MAE':'{:,.2f}', 'RMSE':'{:,.2f}', 'Observations':'{:,}'})
+        .highlight_min(subset=['RMSLE','MAE','RMSE'], color='#bce8dc'))
+OUT 43 <pandas.io.formats.style.Styler at 0x2b88ff5a490>
+CELL 44 All 1,350,594 tree observations matched. The LSTM had 14,204 other eligible readings. On common observations, **LightGBM** leads RMSLE and RMSE, and **XGBoost** leads MAE. The LSTM rises from 1.6308 to 1.6378 RMSLE. Matching removes the coverage difference but cannot equalize the information supplied to the models.
+
+### 8.3 Discussion and final selection
+
+**Select LightGBM for hourly estimation when recent readings are available.** Its matched RMSLE of 0.53193 is 6.6% below XGBoost's 0.56974. Its RMSE is also lower, although XGBoost saves about 17 recorded units per reading on MAE. The additional LSTM coverage may matter at sites with intermittent feeds.
+
+The trees can anchor estimates to the recent operating level. The LSTM must infer it from context and identity. Its short final fit may also have limited learning. LightGBM's leaf-wise splits and larger search could help it capture unusual load regimes. The experiment cannot isolate these effects. LightGBM's recorded final fit took 55 seconds versus 72 for XGBoost, while its larger search took 507 versus 21 seconds. These timings describe the specific runs.
+
+## 9. Final model evaluation — LightGBM
+
+### 9.1 Official holdout
+CELL 45 ev = pred[keys + ['meter_reading', 'lightgbm_prediction']].copy()
+ev.columns = keys + ['actual', 'estimate']
+ev[calendar] = source.loc[pd.MultiIndex.from_frame(ev[keys]), calendar].to_numpy()
+official = metrics(ev.actual, ev.estimate)
+np.testing.assert_allclose(list(official.values()), tree_scores.loc['LightGBM', ['RMSLE','MAE','RMSE','observations']])
+display(pd.DataFrame([official], index=['LightGBM holdout']).round(4))
+OUT 45                    RMSLE      MAE        RMSE  Observations
+LightGBM holdout  0.5319  708.622  91774.2922       1350594
+CELL 46 Holdout RMSLE of 0.5319 is slightly below the sampled validation mean of 0.5527. This supports transfer to these two months, although their composition differs. MAE averages 709 recorded units and RMSE exceeds 91,000. The gap reflects a small number of very large errors, investigated in Section 9.6.
+
+### 9.2 Actual and predicted consumption
+
+**How to read it.** Each dot represents one hour. Read the measured value across and the estimate upward. Both axes compress large readings. Dots on the dashed line are exact predictions.
+CELL 47 sample = ev.sample(30000, random_state=42)
+fig, ax = plt.subplots(figsize=(6, 5))
+ax.scatter(np.log1p(sample.actual), np.log1p(sample.estimate), s=7, alpha=.16, color=teal)
+limit = np.log1p(sample[['actual','estimate']].max().max())
+ax.plot([0, limit], [0, limit], color=orange, ls='--', label='Perfect estimate')
+ax.set(title='LightGBM | 30,000 holdout readings', xlabel='Actual · log(1 + reading)',
+       ylabel='Predicted · log(1 + reading)')
+ax.legend()
+plt.show()
+OUT 47 <Figure size 600x500 with 1 Axes>
+CELL 48 The diagonal concentration shows agreement for many readings. Points above the line are overestimates. Observations near either axis show that transitions between zero and positive demand remain difficult.
+
+**How to read it.** In the next two panels, follow time from left to right. Where the orange estimate falls below the blue reading, the model missed part of the demand.
+CELL 49 # The same two examples used in the tree notebook each have a complete first week.
+week = ev[ev.timestamp < '2016-11-08']
+fig, axes = plt.subplots(2, 1, figsize=(11, 5), sharex=True, constrained_layout=True)
+for ax, building, meter in zip(axes, [0, 7], [0, 1]):
+    series = week[(week.building_id == building) & (week.meter == meter)].set_index('timestamp').sort_index()
+    assert len(series) == 168
+    series[['actual', 'estimate']].plot(ax=ax, color=[blue, orange], legend=False)
+    ax.set_title(f'Building {building} | {meters[meter]}')
+    ax.set_ylabel('Recorded units')
+axes[0].legend(['Actual','LightGBM'], ncol=2)
+axes[1].set_xlabel('November 2016')
+plt.show()
+OUT 49 <Figure size 1100x500 with 2 Axes>
+CELL 50 For building 0 the electricity maximum was 234.12 against a predicted maximum of 222.82. For building 7 the chilled water maximum reached 5,994 against 5,618. On 3 November the chilled water reading fell to zero several hours before the estimate approached zero. Electricity estimates also smoothed several short peaks. These two complete series illustrate behavior without representing all meters.
+CELL 51 ### 9.3 Residual analysis
+
+Residuals equal actual minus predicted readings. Positive values indicate underestimation.
+
+**How to read it.** Taller bars mean more readings. Left of the dashed line means overestimation, right means underestimation. The left panel zooms in on typical errors and the right shows all errors on the log scale.
+CELL 52 ev['error'] = ev.actual - ev.estimate
+ev['log_error'] = np.log1p(ev.actual) - np.log1p(ev.estimate)
+fig, axes = plt.subplots(1, 2, figsize=(11, 3.5), constrained_layout=True)
+for ax, col, label in zip(axes, ['error','log_error'], ['Recorded units','Log units']):
+    values = ev[col]
+    if col == 'error':
+        values = values[values.between(*values.quantile([.01, .99]))]
+    ax.hist(values, bins=100, color=teal)
+    ax.axvline(0, color=orange, ls='--')
+    ax.set(xlabel=label, ylabel='Readings', title='Central 98% of raw errors' if col == 'error' else 'All log errors')
+plt.show()
+display(ev[['error','log_error']].agg(['mean','median','min','max']).round(4))
+OUT 52 <Figure size 1100x350 with 2 Axes>
+OUT 52                error  log_error
+mean    4.966667e+02    -0.0055
+median  2.020000e-02     0.0007
+min    -1.260976e+06    -9.7378
+max     2.134102e+07     8.9849
+CELL 53 The raw median is nearly zero, yet the mean is about +497 because very large underestimates outweigh many smaller errors. The mean log residual is slightly negative (−0.0055). The raw histogram trims only the view. All metrics include the tails.
+CELL 54 ### 9.4 Performance by meter
+CELL 55 def breakdown(labels):
+    rows = {}
+    for label, group in ev.groupby(labels):
+        rows[label] = metrics(group.actual, group.estimate)
+    return pd.DataFrame(rows).T.astype({'Observations': int})
+
+service = breakdown('meter').rename(index=meters)
+display(service.round(4))
+OUT 55                 RMSLE        MAE         RMSE  Observations
+Electricity    0.2153    21.8574     184.8943        755316
+Chilled water  0.6462   165.9809    3929.9581        307661
+Steam          0.7368  4658.1447  246078.5760        187774
+Hot water      1.0813   148.3032     605.8494         99843
+CELL 56 Electricity has the lowest RMSLE (0.2153) and the most observations. Hot water has the highest (1.0813). Steam leads on absolute error by a wide margin. A service can rank poorly on the original scale while ranking better on proportional differences.
+
+### 9.5 Temporal patterns
+
+**How to read it.** The line shows error by hour of day. A high point means predictions were less accurate at that hour, even if demand itself was low.
+CELL 57 monthly = breakdown('month').rename(index={11:'November', 12:'December'})
+days = breakdown('is_weekend').rename(index={0:'Weekday', 1:'Weekend'})
+business = breakdown('is_business_hours').rename(index={0:'Outside business hours', 1:'Business hours'})
+display(pd.concat([monthly, days, business]).round(4))
+hourly = breakdown('hour')
+hourly.RMSLE.plot(marker='o', color=teal, xticks=range(0,24,2), xlabel='Hour in supplied timestamps',
+                  ylabel='RMSLE', title='LightGBM | Hourly variation in log error')
+plt.show()
+OUT 57                          RMSLE        MAE         RMSE  Observations
+November                0.5358  1185.3250  129935.4396        670778
+December                0.5280   238.2566    8620.0941        679816
+Weekday                 0.5350   922.3461  107826.6597        977273
+Weekend                 0.5239   149.1389    5913.5044        373321
+Outside business hours  0.5278   547.0420   77251.2858        902772
+Business hours          0.5401  1034.3538  115633.5259        447822
+OUT 57 <Figure size 900x360 with 1 Axes>
+CELL 58 December RMSLE was slightly lower than November (0.528 versus 0.536). Error was higher on weekdays and during the weekday 08:00–18:00 window. Hourly RMSLE peaked around 16:00 and was lowest at 22:00. Changes in building schedules or weather could contribute, but the data contain no attendance measurements to test that explanation.
+
+### 9.6 Extreme errors and sensitivity
+
+The earlier notebooks flagged steam at building 1099. We examine the entire series as a transparent sensitivity case without classifying individual observations as faulty.
+CELL 59 largest = ev.error.abs().nlargest(5).index
+display(ev.loc[largest, keys + ['actual','estimate','error']].round({'actual':1,'estimate':1,'error':1}))
+pair_error = ev.error.abs().groupby([ev.building_id, ev.meter]).sum()
+display(pair_error.nlargest(5).rename('Total absolute error').to_frame().round(1))
+OUT 59         building_id  meter           timestamp      actual  estimate  \
+190134         1099      2 2016-11-09 13:00:00  21821700.0  480683.3   
+191076         1099      2 2016-11-09 14:00:00  21847900.0  612280.2   
+187310         1099      2 2016-11-09 10:00:00  21162700.0  356920.7   
+194847         1099      2 2016-11-09 18:00:00  18833400.0  368325.4   
+192017         1099      2 2016-11-09 15:00:00  18906200.0  661567.4   
+
+             error  
+190134  21341016.7  
+191076  21235619.8  
+187310  20805779.3  
+194847  18465074.6  
+192017  18244632.6  
+OUT 59                    Total absolute error
+building_id meter                      
+1099        2               814057909.5
+1088        1                27031793.9
+1107        2                 5234759.4
+1088        2                 4827731.3
+1156        2                 4752022.0
+CELL 60 Steam at building 1099 dominates the ranking. On 9 November at 14:00 the recorded 21,847,900 exceeded the prediction of about 612,280 by over 21 million. Building 1088 chilled water also warrants a review of scale and meter records.
+CELL 61 flag = (ev.building_id == 1099) & (ev.meter == 2)
+other = ev.loc[~flag]
+print('Series readings', flag.sum())
+for label, loss in [('Absolute', ev.error.abs()), ('Squared', ev.error**2), ('Squared log', ev.log_error**2)]:
+    print(label, f'{100 * loss[flag].sum() / loss.sum():.3f}%')
+sensitivity = metrics(other.actual, other.estimate)
+display(pd.DataFrame([official, sensitivity], index=['Official', 'Sensitivity only | omit 1099 steam']).round(4))
+OUT 61 Series readings 1464
+Absolute 85.058%
+Squared 99.956%
+Squared log 1.058%
+
+OUT 61                                      RMSLE       MAE        RMSE  Observations
+Official                            0.5319  708.6220  91774.2922       1350594
+Sensitivity only | omit 1099 steam  0.5294  105.9962   1927.6079       1349130
+CELL 62 Just 1,464 readings account for 85.06% of absolute error and 99.956% of squared error, but 1.06% of squared log error. Excluding the series would reduce MAE to 106 and RMSE to 1,928, while RMSLE shifts only from 0.5319 to 0.5294. The official score retains every eligible observation. Investigate units and source records before making any operational adjustment.
+
+## 10. Model interpretability — LightGBM
+
+### 10.1 Native feature importance
+
+**How to read it.** A longer bar means the trees used that input more often to split readings into groups. A frequent split can still have a small effect on the estimate.
+CELL 63 importance = pd.Series(winner.feature_importances_, index=winner.feature_name_)
+importance.nlargest(15).sort_values().plot.barh(figsize=(9, 5), color=teal,
+    xlabel='Number of splits', title='LightGBM | 15 most frequently used inputs')
+plt.show()
+OUT 63 <Figure size 900x500 with 1 Axes>
+CELL 64 The previous day's variability and mean and the preceding week's mean lead by split count. Building ID, day of year and floor area also help distinguish loads. Weather inputs include pressure, dew point and temperature. Split frequency does not measure effect size or direction. Correlated features can share the same information.
+CELL 65 ### 10.2 Which inputs changed LightGBM’s estimates most?
+
+SHAP assigns each input a share of the difference between a starting estimate and the model’s prediction. Imagine starting at 4 on the log scale. If recent demand adds 0.6 and other inputs subtract 0.1, the prediction becomes 4.5. These changes are in **log units**, before conversion to meter readings. They explain the model’s decisions and cannot establish what caused demand.
+
+We reconstructed missing history columns for 800 randomly sampled holdout rows and checked both the predictions and the sum of the contributions. Frequently observed meters have more chances to appear.
+
+**How to read the bars.** Longer bars mean larger average changes, counting increases and decreases equally. This chart shows the six strongest inputs.
+CELL 66 import shap
+
+explain = ev.sample(800, random_state=42).sort_values(keys).reset_index(drop=True)
+history_names = meta['features'][-6:]
+# Use the observed prefix through each sampled series' last requested hour.
+# This preserves the original rolling calculations across earlier gaps.
+series_data = train.set_index(keys).sort_index()
+parts = []
+for pair, rows in explain.groupby(['building_id', 'meter']):
+    readings = series_data.loc[pair, ['meter_reading']].loc[:rows.timestamp.max()]
+    hourly = readings.asfreq('h')
+    hourly = add_lag_features(hourly)
+    hourly = add_rolling_features(hourly)
+    parts.append(hourly.loc[rows.timestamp, history_names].astype('float32'))
+
+X = series_data.loc[pd.MultiIndex.from_frame(explain[keys])].reset_index()
+del series_data, train
+X[history_names] = pd.concat(parts, ignore_index=True)
+X = X[meta['features']]
+raw = winner.predict(X)
+np.testing.assert_allclose(np.expm1(np.maximum(raw, 0)), explain.estimate, rtol=1e-7, atol=1e-8)
+print('Verified predictions by meter')
+print(explain.meter.map(meters).value_counts())
+
+# LightGBM returns TreeSHAP contributions and a final column for the base value.
+contrib = winner.predict(X, pred_contrib=True)
+np.testing.assert_allclose(contrib.sum(axis=1), raw, atol=1e-6)
+values = shap.Explanation(values=contrib[:, :-1], base_values=contrib[:, -1],
+                          data=X.to_numpy(), feature_names=list(X.columns))
+
+# Use everyday labels in the figures while keeping the fitted feature order.
+labels = {'rolling_mean_24h':'Average over the last day', 'rolling_std_24h':'Variation over the last day',
+          'rolling_mean_168h':'Average over the last week', 'lag_24h':'Reading 1 day ago',
+          'lag_72h':'Reading 3 days ago', 'lag_168h':'Reading 1 week ago',
+          'building_id':'Building ID', 'meter':'Meter type'}
+names = [labels.get(col, col.replace('_',' ').capitalize()) for col in X.columns]
+impact = pd.Series(np.abs(values.values).mean(axis=0), index=names)
+top = impact.nlargest(6)
+fig, ax = plt.subplots(figsize=(10, 3.6), constrained_layout=True)
+bars = ax.barh(top.index[::-1], top.values[::-1], color=teal)
+ax.bar_label(bars, fmt='%.2f', padding=5)
+ax.set(title='Which inputs matter most across 800 hours?', xlabel='Average size of change in log prediction',
+       xlim=(0, top.max()*1.15))
+plt.show()
+OUT 66 Verified predictions by meter
+meter
+Electricity      425
+Chilled water    197
+Steam            111
+Hot water         67
+Name: count, dtype: int64
+
+OUT 66 <Figure size 1000x360 with 1 Axes>
+CELL 67 **What stands out.** All six leading inputs describe recent energy use. The daily average moved predictions by 1.17 log units on average, roughly twice as much as the reading one day earlier. Daily variation appeared most often in tree splits, but the daily average had the largest effect.
+
+#### Which inputs pushed estimates up or down?
+
+**How to read the dots.** Each dot is one hour. Start with the top row. Red means a high input value and blue means a low one. Dots right of zero raised the prediction and dots left of zero lowered it. A thicker cluster means more hours had similar effects.
+CELL 68 order = [names.index(label) for label in top.index]
+detail = shap.Explanation(values=values.values[:, order], data=X.to_numpy()[:, order],
+                          feature_names=list(top.index))
+shap.plots.beeswarm(detail, max_display=6, show=False, plot_size=(10, 4.5))
+plt.title('How recent consumption moved the estimate')
+plt.xlabel('Lower prediction     ←     Change in log units     →     Higher prediction')
+plt.tight_layout()
+plt.show()
+OUT 68 <Figure size 1000x450 with 2 Axes>
+CELL 69 **What stands out.** High daily averages generally pushed predictions up. High variability often pushed them down. The model treated a high but steady load differently from a fluctuating one.
+CELL 70 ### 10.3 Dependence on recent consumption
+
+**How to read it.** Each dot is one hour. Read the measured history across and its effect upward. Above zero raises the prediction. Below zero lowers it. Color identifies the meter service. Large readings are compressed horizontally.
+CELL 71 # Compare two influential features on compressed axes for readability.
+fig, axes = plt.subplots(1, 2, figsize=(12, 4), constrained_layout=True)
+contributions = pd.DataFrame(values.values, columns=X.columns)
+for ax, feature in zip(axes, ['lag_24h', 'rolling_mean_24h']):
+    for meter, label in meters.items():
+        subset = explain.meter == meter
+        ax.scatter(X.loc[subset, feature], contributions.loc[subset, feature],
+                   s=13, alpha=.55, label=label)
+    ax.set_xscale('symlog', linthresh=1)
+    ax.axhline(0, color='gray', lw=1)
+    ax.set(title=labels[feature], xlabel='Past consumption (compressed scale)', ylabel='Change in prediction (log units)')
+axes[0].legend(fontsize=8)
+plt.show()
+OUT 71 <Figure size 1200x400 with 2 Axes>
+CELL 72 Across all four services, higher daily means generally contribute more positively. A zero reading one day earlier usually pulls the prediction down. The daily lag plot shows steps, consistent with tree thresholds. The overlap between services supports a shared pattern of recent load persistence, with different contributions at similar readings.
+CELL 73 ### 10.4 Why did the model get one hour right and another wrong?
+
+The examples come from the 10th and 99th percentiles of absolute log error in the sample. The first is a close estimate and the second a large miss.
+
+**How to read both charts.** Start at zero. Teal bars to the right raised the estimate. Orange bars to the left lowered it. Longer bars had more influence. The title shows the prediction and actual reading in meter units. The bars show changes in log units.
+CELL 74 # Use a small typical error and a large error, without selecting by building.
+ranked = explain.log_error.abs().sort_values()
+cases = [ranked.index[int(len(ranked) * q)] for q in [.10, .99]]
+display(explain.loc[cases, keys + ['actual', 'estimate', 'log_error']].round({'actual':4,'estimate':4,'log_error':4}))
+
+def explain_hour(i):
+    row = explain.loc[i]
+    effects = pd.Series(values.values[i], index=names)
+    main = effects.loc[effects.abs().nlargest(6).index].copy()
+    main['Other inputs combined'] = effects.drop(main.index).sum()
+    fig, ax = plt.subplots(figsize=(10, 4), constrained_layout=True)
+    bars = ax.barh(main.index, main, color=[teal if v >= 0 else orange for v in main])
+    ax.invert_yaxis()
+    ax.axvline(0, color='black', lw=1)
+    ax.bar_label(bars, fmt='%+.2f', padding=4)
+    limit = main.abs().max() * 1.3
+    ax.set(xlim=(-limit, limit), xlabel='Change in log prediction',
+           title=f'Building {row.building_id} · {meters[row.meter]}   |   Predicted {row.estimate:,.2f}   ·   Actual {row.actual:,.2f}')
+    plt.show()
+
+explain_hour(cases[0])
+OUT 74      building_id  meter           timestamp   actual  estimate  log_error
+57           116      0 2016-12-21 15:00:00   200.80  202.9060    -0.0104
+665         1232      1 2016-12-27 19:00:00  1197.45   67.9583     2.8553
+OUT 74 <Figure size 1000x400 with 1 Axes>
+CELL 75 **Close estimate.** Building 116 used 200.80 units of electricity. The reading one day earlier (200.50) and the daily average (170.47) contributed the two largest increases. The estimate was 202.91.
+CELL 76 explain_hour(cases[1])
+OUT 76 <Figure size 1000x400 with 1 Axes>
+CELL 77 **Large miss.** Building 1232 used 1,197.45 units of chilled water. Zero readings one day and one week earlier pushed the estimate down. Even with the upward pull of the weekly average, the prediction reached only 67.96. Recent history can mislead LightGBM when demand suddenly returns.
+CELL 78 ## 11. Critical discussion
+
+| Criticism | Response / Mitigation | Remaining Limitation |
+|---|---|---|
+| Unequal information | Partial. Documented the trees’ six history features and the LSTM’s context-only inputs. | Architecture effects remain confounded. Compare both with and without identical lag inputs. |
+| Different eligibility | Mitigated for direct scoring by matching keys and reporting coverage. | Excluded hours may be harder. Evaluate a fallback on gap-affected rows. |
+| Unequal validation and tuning | Partial. Chronological folds protect time order and a shared holdout aligns dates. | Budgets differ and LSTM stopping overlaps scoring. Use equal budgets and separate stopping windows. |
+| Short history | Partial. Expanding training windows use available earlier months. | One year cannot establish seasonal stability. Repeat across several annual cycles. |
+| Meter delivery delays | Unresolved. Exact lags and shifted windows exclude the current target. | Earlier readings must arrive promptly. Simulate outages and delayed feeds. |
+| Weather leakage | Unresolved. Missingness flags identify filled fields but interpolation and backward fills can use later data. | Replay with past-only fills and archived forecasts available at prediction time. |
+| Extreme readings | Partial. Retained all eligible rows and quantified sensitivity separately. | Steam dominates squared losses. Verify meter units and calibration before setting peak alerts. |
+| Occupancy and school calendars | Partial. Weekday and business-hour indicators approximate activity. | Holidays, shutdowns and attendance remain hidden. Test verified local schedules. |
+| New buildings and years | Unresolved. Later months test temporal transfer within 2016. | IDs can encode site-specific patterns. Reserve entire buildings, sites and future years for testing. |
+| Selection on holdout | Unresolved. The same period informed the recommendation and reported scores. | Selection may favor this period. Freeze the workflow and evaluate once on untouched data. |
+
+## 12. Conclusion
+
+The project estimated hourly educational building demand with XGBoost, LightGBM and an LSTM. LightGBM achieved **0.5319 RMSLE on 1,350,594 readings**, covering 97.94% of observed holdout hours. Recent consumption dominated its explanations, and abrupt restarts could still produce large misses.
+
+Facilities teams could use expected profiles to flag deviations and review demand plans. Check extreme steam readings before relying on peak estimates. A live pilot should test delayed inputs, forecast weather and academic schedules on new sites and an untouched year. The institutional SVM requirement remains open.
+
+## 13. References
+
+- ASHRAE. [Great Energy Predictor III](https://www.kaggle.com/competitions/ashrae-energy-prediction) and [data description](https://www.kaggle.com/competitions/ashrae-energy-prediction/data). Kaggle.
+- Chen, T. & Guestrin, C. (2016). [XGBoost: A Scalable Tree Boosting System](https://arxiv.org/abs/1603.02754).
+- Microsoft. [LightGBM documentation](https://lightgbm.readthedocs.io/en/stable/) and [Booster prediction contributions](https://lightgbm.readthedocs.io/en/stable/pythonapi/lightgbm.Booster.html).
+- PyTorch contributors. [Long short-term memory networks](https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html).
+- Scikit-learn developers. [TimeSeriesSplit](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html) and [regression metrics](https://scikit-learn.org/stable/modules/model_evaluation.html). Optuna contributors. [Hyperparameter optimization](https://optuna.readthedocs.io/en/stable/).
+- Lundberg, S. & Lee, S. (2017). [A Unified Approach to Interpreting Model Predictions](https://arxiv.org/abs/1705.07874). SHAP contributors. [Tree explanations](https://shap.readthedocs.io/en/latest/generated/shap.TreeExplainer.html).
+- Project documentation for [pandas](https://pandas.pydata.org/docs/), [NumPy](https://numpy.org/doc/stable/), [Apache Arrow](https://arrow.apache.org/docs/python/), [joblib](https://joblib.readthedocs.io/en/stable/), [Matplotlib](https://matplotlib.org/stable/) and [Seaborn](https://seaborn.pydata.org/).
+
+- XGBoost contributors. [Tree growth policies](https://xgboost.readthedocs.io/en/stable/parameter.html#parameters-for-tree-booster).
+- Microsoft. [LightGBM histogram algorithms and leaf-wise growth](https://lightgbm.readthedocs.io/en/stable/Features.html).
+
+## 14. Appendix
+
+### 14.1 Implementation and artifact map
+
+| Notebook | Purpose and output |
+|---|---|
+| [EDA-ashare](EDA-ashare.ipynb) | Problem definition, original field dictionary, distributions, duplicate checks and correlation analysis |
+| [building_meta](building_meta.ipynb) | Building attributes, missing-floor indicator and processed catalog |
+| [train_2](train_2.ipynb) | Meter gaps and calendar fields for labelled and test rows |
+| [weather_2](weather_2.ipynb) | Site-hour gaps, weather fills, field flags and derived weather variables |
+| [mod](mod.ipynb) | Earlier schedule and boosting experiments. Different feature sets and validation periods |
+| [Tree models](tree_based_models.ipynb) | Current tree workflow and cached merged inputs. [Original copy](tree_based_models.original.ipynb) is a backup only. |
+| [LSTM](modeling.ipynb) | Sequence coverage, preprocessing, optimization, validation, persistence and holdout predictions |
+| [Project guidelines](03-general-guidelines/Capstone%20Guidelines.ipynb) | Institutional requirements |
+| [Lightning talk](01-lightning-talk-1/lightning-talk-notebook.ipynb) | Early project preparation |
+
+**Current inputs.** The merged CSV-derived caches are `merged_data/train_merged.parquet` and `merged_data/test_merged.parquet`. Under `tree_results/`, the two model pickles, their CV CSVs, `tree_model_metadata.json`, overall and meter tables and `tree_model_holdout_predictions.parquet` describe one tree experiment. Under `lstm_results/`, the final model uses `model.json`, `weights.pt` and `preprocessing.joblib`. The report uses `cross_validation.csv`, `model_comparison.csv`, `holdout_summary.csv`, `matched_holdout.csv` and `holdout_predictions.parquet`. The loss charts use fold_1_Optuna.csv through fold_3_Optuna.csv. The configuration check also reads optuna_best_params.csv.
+
+### 14.2 Configuration and supplementary checks
+CELL 79 # Keep the 30-day and 45-day schedules separate.
+tree_folds = pd.DataFrame(fold_scores, index=[1, 2, 3])
+lstm_folds = cv.pivot(index='fold', columns='model', values='RMSLE')
+np.testing.assert_allclose(lstm_folds.mean(), selection.loc[lstm_folds.columns, 'mean_RMSLE'])
+display(tree_folds.rename_axis('30-day fold').round(5))
+display(lstm_folds.rename_axis('45-day fold').round(5))
+display(pd.read_csv(lstm / 'chronological_splits.csv').round(2))
+OUT 79              XGBoost  LightGBM
+30-day fold                   
+1            0.59078   0.54756
+2            0.55520   0.50232
+3            0.64707   0.60832
+OUT 79 model        Baseline   Optuna
+45-day fold                   
+1             1.26728  1.17871
+2             1.09203  1.05385
+3             1.26601  1.25437
+OUT 79     Split      Period  First hour            Last hour     Rows  Rows (%)
+0  Fold 1       Train  2016-01-01  2016-06-18 23:00:00  3724516     45.61
+1  Fold 1  Validation  2016-06-19  2016-08-02 23:00:00  1022590     12.52
+2  Fold 2       Train  2016-01-01  2016-08-02 23:00:00  4747106     58.14
+3  Fold 2  Validation  2016-08-03  2016-09-16 23:00:00  1018576     12.47
+4  Fold 3       Train  2016-01-01  2016-09-16 23:00:00  5765682     70.61
+5  Fold 3  Validation  2016-09-17  2016-10-31 23:00:00  1020802     12.50
+6   Final       Train  2016-01-01  2016-10-31 23:00:00  6786484     83.11
+7   Final     Holdout  2016-11-01  2016-12-31 23:00:00  1379020     16.89
+CELL 80 Both workflows reserve the same final months, but LSTM validation begins earlier.
+
+### 14.3 Earlier experiment and institutional checklist
+
+[Section 10.3 of mod.ipynb](mod.ipynb) reports an earlier four-month validation experiment. The historical median schedule scored 1.9379 and the initial histogram gradient booster 1.4402. On its reduced C3 features, LightGBM went from 1.2200 to 1.0431 and XGBoost from 1.2171 to 1.0162. These historical scores cannot serve as baselines for today's history-based inputs.
+
+| Requirement | Evidence or status |
+|---|---|
+| Three trained models and an ensemble | XGBoost, LightGBM and LSTM. Both tree models are boosted ensembles. |
+| Support vector machine | **Outstanding.** No trained SVR was found. Approval and separate development are required. |
+| Search and baseline comparisons | Randomized searches and Optuna are documented. No exhaustive grid search or separate current tree baselines. Confirm acceptance of the alternative searches against the grid-search wording. |
+| EDA, cleaning, outliers, feature selection | See the source notebooks above. The selected workflows use domain review, availability, constant removal and cyclic transformations. Polynomial expansions, PCA, t-SNE, UMAP and univariate selectors were not part of the final configurations. |
+| Imbalance and interpretation | SMOTE and classification weights do not apply directly to a continuous target. Synthetic meter readings would compromise measured history. TreeSHAP and split counts explain the selected nonlinear ensemble, which has no single linear coefficient vector. |
+| Presentation | A separate slide deck is a submission requirement outside this notebook. |
+
+### 14.4 Running the report
+
+Open this file in the capstone project folder using the project Python environment. Retain all relative paths and use trusted local artifacts. Restart the kernel and run all cells. The two merged tables require several GB of memory. Section 10 alone reconstructs sampled history with the two original functions and verifies each estimate. All official metrics use saved predictions. No model fitting, new search, fold generation or artifact writes are required.
+CELL 81 from importlib.metadata import version
+import sys
+
+print('Python', sys.version.split()[0])
+for package in ['pandas','numpy','pyarrow','joblib','scikit-learn','lightgbm',
+                'xgboost','torch','optuna','matplotlib','seaborn','shap']:
+    print(package, version(package))
+OUT 81 Python 3.13.5
+pandas 3.0.5
+numpy 2.5.2
+pyarrow 27.0.0
+joblib 1.6.0
+scikit-learn 1.9.1
+lightgbm 4.7.0
+xgboost 3.4.1
+torch 2.14.1+cu130
+optuna 5.1.0
+matplotlib 3.11.1
+seaborn 0.13.2
+shap 0.54.1
+
+CELL 82 These are the versions used to execute this report. Retain compatible versions when loading the fitted models.

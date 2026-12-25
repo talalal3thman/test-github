@@ -1,0 +1,3525 @@
+CELL 0 # Hourly energy use in educational buildings
+
+## 1. Feature selection and preprocessing
+
+### 1.1 Data sources and integrity
+
+The processed Education files supply meter readings, building attributes, calendar variables and site weather. We check each lookup against the meter records. The unlabelled test period plays no role in model selection or evaluation.
+CELL 1 import pandas as pd
+import numpy as np
+
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from pathlib import Path
+CELL 2 # path = Path(r"C:\Users\TALAL ALOTHMAN\Documents\processed_data")
+
+path = Path(r"C:\Users\PC\Documents\data_processed\basic-processing")
+
+# Compact fixed-range fields reduce memory use across millions of rows.
+# Keep meter_reading at its original precision.
+calendar_types = {
+    'building_id': 'int16', 'meter': 'int8', 'row_id': 'int32',
+    'hour': 'int8', 'day_of_week': 'int8', 'month': 'int8', 'day_of_year': 'int16',
+    'is_weekend': 'int8', 'is_business_hours': 'int8', 'season': 'int8'
+}
+
+building_metadata = pd.read_csv( path / "buildings_processed.csv", dtype={"primary_use": "category"})
+train = pd.read_csv(path / "train.csv", dtype=calendar_types, parse_dates=['timestamp'])
+weather_train = pd.read_csv(path / "weather_train_processed.csv", parse_dates=['timestamp'])
+
+weather_test = pd.read_csv(path / "weather_test_processed.csv", parse_dates=['timestamp'])
+test = pd.read_csv(path / "test.csv", dtype=calendar_types, parse_dates=['timestamp'])
+
+# Compact the small lookup tables before merging. Check integer ranges first.
+for table in [building_metadata, weather_train, weather_test]:
+    for col in table.select_dtypes(include='integer'):
+        table[col] = pd.to_numeric(table[col], downcast='integer')
+    for col in table.select_dtypes(include='float'):
+        table[col] = table[col].astype('float32')
+CELL 3 # Merge training datasets 
+train_merged = (
+    train
+    .merge(building_metadata,
+           on='building_id',
+           how='left',
+           validate='many_to_one')
+    .merge(weather_train,
+           on=['site_id', 'timestamp'],
+           how='left',
+           validate='many_to_one')
+)
+
+print(train_merged.shape)
+display(train_merged.head())
+OUT 3 (8165504, 35)
+
+OUT 3    building_id  meter           timestamp  meter_reading  hour  day_of_week  \
+0            0      0 2016-01-01 00:00:00            0.0     0            4   
+1            0      0 2016-01-01 01:00:00            0.0     1            4   
+2            0      0 2016-01-01 02:00:00            0.0     2            4   
+3            0      0 2016-01-01 03:00:00            0.0     3            4   
+4            0      0 2016-01-01 04:00:00            0.0     4            4   
+
+   month  day_of_year  is_weekend  is_business_hours  ...  \
+0      1            1           0                  0  ...   
+1      1            1           0                  0  ...   
+2      1            1           0                  0  ...   
+3      1            1           0                  0  ...   
+4      1            1           0                  0  ...   
+
+   air_temperature_was_missing  cloud_coverage_was_missing  \
+0                            0                           0   
+1                            0                           1   
+2                            0                           0   
+3                            0                           0   
+4                            0                           0   
+
+  dew_temperature_was_missing  precip_depth_1_hr_was_missing  \
+0                           0                              1   
+1                           0                              0   
+2                           0                              0   
+3                           0                              0   
+4                           0                              0   
+
+   sea_level_pressure_was_missing  wind_direction_was_missing  \
+0                               0                           0   
+1                               0                           0   
+2                               0                           0   
+3                               0                           0   
+4                               0                           0   
+
+   wind_speed_was_missing  precip_was_missing  relative_humidity  \
+0                       0                   1          73.802513   
+1                       0                   0          81.864388   
+2                       0                   0          90.149086   
+3                       0                   0          96.971207   
+4                       0                   0         100.000000   
+
+   temp_diff_from_comfort  
+0                     4.0  
+1                     3.4  
+2                     1.8  
+3                     0.1  
+4                     1.0  
+
+[5 rows x 35 columns]
+CELL 4 # Merge testing datasets 
+test_merged = (
+    test
+    .merge(building_metadata,
+           on='building_id',
+           how='left',
+           validate='many_to_one')
+    .merge(weather_test,
+           on=['site_id', 'timestamp'],
+           how='left',
+           validate='many_to_one')
+)
+
+print(test_merged.shape)
+display(test_merged.head())
+OUT 4 (16801680, 35)
+
+OUT 4    row_id  building_id  meter  timestamp  hour  day_of_week  month  \
+0       0            0      0 2017-01-01     0            6      1   
+1       1            1      0 2017-01-01     0            6      1   
+2       2            2      0 2017-01-01     0            6      1   
+3       3            3      0 2017-01-01     0            6      1   
+4       4            4      0 2017-01-01     0            6      1   
+
+   day_of_year  is_weekend  is_business_hours  ...  \
+0            1           1                  0  ...   
+1            1           1                  0  ...   
+2            1           1                  0  ...   
+3            1           1                  0  ...   
+4            1           1                  0  ...   
+
+   air_temperature_was_missing  cloud_coverage_was_missing  \
+0                            0                           0   
+1                            0                           0   
+2                            0                           0   
+3                            0                           0   
+4                            0                           0   
+
+  dew_temperature_was_missing  precip_depth_1_hr_was_missing  \
+0                           0                              1   
+1                           0                              1   
+2                           0                              1   
+3                           0                              1   
+4                           0                              1   
+
+   sea_level_pressure_was_missing  wind_direction_was_missing  \
+0                               0                           0   
+1                               0                           0   
+2                               0                           0   
+3                               0                           0   
+4                               0                           0   
+
+   wind_speed_was_missing  precip_was_missing  relative_humidity  \
+0                       0                   1          67.486206   
+1                       0                   1          67.486206   
+2                       0                   1          67.486206   
+3                       0                   1          67.486206   
+4                       0                   1          67.486206   
+
+   temp_diff_from_comfort  
+0                     3.2  
+1                     3.2  
+2                     3.2  
+3                     3.2  
+4                     3.2  
+
+[5 rows x 35 columns]
+CELL 5 train_merged.info()
+OUT 5 <class 'pandas.DataFrame'>
+RangeIndex: 8165504 entries, 0 to 8165503
+Data columns (total 35 columns):
+ #   Column                          Dtype         
+---  ------                          -----         
+ 0   building_id                     int16         
+ 1   meter                           int8          
+ 2   timestamp                       datetime64[us]
+ 3   meter_reading                   float64       
+ 4   hour                            int8          
+ 5   day_of_week                     int8          
+ 6   month                           int8          
+ 7   day_of_year                     int16         
+ 8   is_weekend                      int8          
+ 9   is_business_hours               int8          
+ 10  season                          int8          
+ 11  site_id                         int8          
+ 12  primary_use                     category      
+ 13  square_feet                     int32         
+ 14  year_built                      int16         
+ 15  floor_count                     int8          
+ 16  missing_floor_count_flag        int8          
+ 17  air_temperature                 float32       
+ 18  cloud_coverage                  float32       
+ 19  dew_temperature                 float32       
+ 20  precip_depth_1_hr               float32       
+ 21  sea_level_pressure              float32       
+ 22  wind_direction                  float32       
+ 23  wind_speed                      float32       
+ 24  is_synthetic_row                int8          
+ 25  air_temperature_was_missing     int8          
+ 26  cloud_coverage_was_missing      int8          
+ 27  dew_temperature_was_missing     int8          
+ 28  precip_depth_1_hr_was_missing   int8          
+ 29  sea_level_pressure_was_missing  int8          
+ 30  wind_direction_was_missing      int8          
+ 31  wind_speed_was_missing          int8          
+ 32  precip_was_missing              int8          
+ 33  relative_humidity               float32       
+ 34  temp_diff_from_comfort          float32       
+dtypes: category(1), datetime64[us](1), float32(9), float64(1), int16(3), int32(1), int8(19)
+memory usage: 638.6 MB
+
+CELL 6 train_merged = train_merged.sort_values(by=['building_id', 'meter', 'timestamp'], ignore_index=True)
+test_merged = test_merged.sort_values(by=['building_id', 'meter', 'timestamp'], ignore_index=True)
+CELL 7 pd.DataFrame({'train': train_merged.isnull().sum(),
+ 'test': test_merged.isnull().sum()})
+OUT 7                                 train  test
+air_temperature                   0.0   0.0
+air_temperature_was_missing       0.0   0.0
+building_id                       0.0   0.0
+cloud_coverage                    0.0   0.0
+cloud_coverage_was_missing        0.0   0.0
+day_of_week                       0.0   0.0
+day_of_year                       0.0   0.0
+dew_temperature                   0.0   0.0
+dew_temperature_was_missing       0.0   0.0
+floor_count                       0.0   0.0
+hour                              0.0   0.0
+is_business_hours                 0.0   0.0
+is_synthetic_row                  0.0   0.0
+is_weekend                        0.0   0.0
+meter                             0.0   0.0
+meter_reading                     0.0   NaN
+missing_floor_count_flag          0.0   0.0
+month                             0.0   0.0
+precip_depth_1_hr                 0.0   0.0
+precip_depth_1_hr_was_missing     0.0   0.0
+precip_was_missing                0.0   0.0
+primary_use                       0.0   0.0
+relative_humidity                 0.0   0.0
+row_id                            NaN   0.0
+sea_level_pressure                0.0   0.0
+sea_level_pressure_was_missing    0.0   0.0
+season                            0.0   0.0
+site_id                           0.0   0.0
+square_feet                       0.0   0.0
+temp_diff_from_comfort            0.0   0.0
+timestamp                         0.0   0.0
+wind_direction                    0.0   0.0
+wind_direction_was_missing        0.0   0.0
+wind_speed                        0.0   0.0
+wind_speed_was_missing            0.0   0.0
+year_built                        0.0   0.0
+CELL 8 print('train columns:', train_merged.columns)
+print('\n test columns:', test_merged.columns)
+OUT 8 train columns: Index(['building_id', 'meter', 'timestamp', 'meter_reading', 'hour',
+       'day_of_week', 'month', 'day_of_year', 'is_weekend',
+       'is_business_hours', 'season', 'site_id', 'primary_use', 'square_feet',
+       'year_built', 'floor_count', 'missing_floor_count_flag',
+       'air_temperature', 'cloud_coverage', 'dew_temperature',
+       'precip_depth_1_hr', 'sea_level_pressure', 'wind_direction',
+       'wind_speed', 'is_synthetic_row', 'air_temperature_was_missing',
+       'cloud_coverage_was_missing', 'dew_temperature_was_missing',
+       'precip_depth_1_hr_was_missing', 'sea_level_pressure_was_missing',
+       'wind_direction_was_missing', 'wind_speed_was_missing',
+       'precip_was_missing', 'relative_humidity', 'temp_diff_from_comfort'],
+      dtype='str')
+
+ test columns: Index(['row_id', 'building_id', 'meter', 'timestamp', 'hour', 'day_of_week',
+       'month', 'day_of_year', 'is_weekend', 'is_business_hours', 'season',
+       'site_id', 'primary_use', 'square_feet', 'year_built', 'floor_count',
+       'missing_floor_count_flag', 'air_temperature', 'cloud_coverage',
+       'dew_temperature', 'precip_depth_1_hr', 'sea_level_pressure',
+       'wind_direction', 'wind_speed', 'is_synthetic_row',
+       'air_temperature_was_missing', 'cloud_coverage_was_missing',
+       'dew_temperature_was_missing', 'precip_depth_1_hr_was_missing',
+       'sea_level_pressure_was_missing', 'wind_direction_was_missing',
+       'wind_speed_was_missing', 'precip_was_missing', 'relative_humidity',
+       'temp_diff_from_comfort'],
+      dtype='str')
+
+CELL 9 ### 1.2 Hourly nowcasting
+
+We estimate consumption at hour *t* using a sequence ending at *t*. This assumes the supplied weather for that hour is available. Historical meter readings serve as training labels only. The task therefore measures how well building, calendar and weather inputs explain the current load.
+CELL 10 from pathlib import Path
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from IPython.display import display
+import json
+import time
+import psutil
+import sklearn
+from sklearn.model_selection import TimeSeriesSplit
+
+# Define modeling configuration
+SEED = 42
+
+out_dir = Path('lstm_results')
+out_dir.mkdir(exist_ok=True)
+
+# Reference the merged training dataset
+df = train_merged
+
+pair = ['building_id', 'meter']
+key = pair + ['timestamp']
+
+# Verify index, timestamp alignment and observation uniqueness
+assert df.index.equals(pd.RangeIndex(len(df)))
+assert df['timestamp'].dt.floor('h').equals(df['timestamp'])
+assert not df.duplicated(key).any()
+
+# Calculate hourly intervals within each building-meter combination
+steps = df.groupby(pair, sort=False, observed=True)['timestamp'].diff()
+steps = steps.dt.total_seconds() / 3600
+
+# Verify chronological ordering
+assert steps.dropna().gt(0).all()
+
+# Display temporal integrity summary
+print('Dataset shape:', df.shape)
+print('Start date:', df['timestamp'].min())
+print('End date:', df['timestamp'].max())
+print('Number of series:', df.groupby(pair, observed=True).ngroups)
+print('Number of temporal gaps:', steps.gt(1).sum())
+
+display(steps.value_counts().head(10))
+
+# Check data types, missing values and infinite values
+audit = pd.DataFrame({
+    'dtype': df.dtypes.astype(str),
+    'missing': df.isna().sum()
+})
+
+audit['infinite'] = 0
+
+for col in df.select_dtypes(include='number'):
+    audit.loc[col, 'infinite'] = np.isinf(df[col]).sum()
+
+display(audit)
+
+assert audit[['missing', 'infinite']].sum().sum() == 0
+
+# Release temporary variables
+pd.DataFrame([{
+    'readings': len(df), 'series': df.groupby(pair, observed=True).ngroups,
+    'buildings': df['building_id'].nunique(), 'first_hour': df['timestamp'].min(),
+    'last_hour': df['timestamp'].max(), 'gaps': steps.gt(1).sum(),
+    'missing_internal_hours': (steps[steps > 1] - 1).sum(),
+    'inserted_weather_rows': df['is_synthetic_row'].sum()
+}]).to_csv(out_dir / 'data_integrity.csv', index=False)
+steps.value_counts().to_csv(out_dir / 'hourly_intervals.csv', index_label='hours')
+del steps
+
+fig_dir = out_dir / 'figures'
+fig_dir.mkdir(exist_ok=True)
+OUT 10 Dataset shape: (8165504, 35)
+Start date: 2016-01-01 00:00:00
+End date: 2016-12-31 23:00:00
+Number of series: 959
+Number of temporal gaps: 8381
+
+OUT 10 timestamp
+1.0     8156164
+2.0        5078
+3.0         847
+4.0         535
+5.0         234
+9.0         150
+7.0         139
+6.0         130
+24.0        113
+8.0          93
+Name: count, dtype: int64
+OUT 10                                          dtype  missing  infinite
+building_id                              int16        0         0
+meter                                     int8        0         0
+timestamp                       datetime64[us]        0         0
+meter_reading                          float64        0         0
+hour                                      int8        0         0
+day_of_week                               int8        0         0
+month                                     int8        0         0
+day_of_year                              int16        0         0
+is_weekend                                int8        0         0
+is_business_hours                         int8        0         0
+season                                    int8        0         0
+site_id                                   int8        0         0
+primary_use                           category        0         0
+square_feet                              int32        0         0
+year_built                               int16        0         0
+floor_count                               int8        0         0
+missing_floor_count_flag                  int8        0         0
+air_temperature                        float32        0         0
+cloud_coverage                         float32        0         0
+dew_temperature                        float32        0         0
+precip_depth_1_hr                      float32        0         0
+sea_level_pressure                     float32        0         0
+wind_direction                         float32        0         0
+wind_speed                             float32        0         0
+is_synthetic_row                          int8        0         0
+air_temperature_was_missing               int8        0         0
+cloud_coverage_was_missing                int8        0         0
+dew_temperature_was_missing               int8        0         0
+precip_depth_1_hr_was_missing             int8        0         0
+sea_level_pressure_was_missing            int8        0         0
+wind_direction_was_missing                int8        0         0
+wind_speed_was_missing                    int8        0         0
+precip_was_missing                        int8        0         0
+relative_humidity                      float32        0         0
+temp_diff_from_comfort                 float32        0         0
+CELL 11 The 8,165,504 readings span 549 buildings and 959 building-meter series. The merged rows have unique keys and no missing or infinite fields. The timeline still contains 8,381 gaps covering 178,115 internal series-hours. Joining across those gaps would place observations that are hours apart in adjacent sequence positions.
+CELL 12 ### 1.3 Weather availability
+
+The flag `is_synthetic_row` identifies an inserted site-weather hour. A measured energy reading remains eligible at that hour. An original weather row can also contain individual fields that were filled during preprocessing.
+CELL 13 # All meter readings are genuine observations
+measured = np.ones(len(df), dtype=bool)
+
+# Summarize meter readings and weather observation status
+print(f'Genuine meter readings: {measured.sum():,}')
+
+display(df['is_synthetic_row'].value_counts())
+OUT 13 Genuine meter readings: 8,165,504
+
+OUT 13 is_synthetic_row
+0    8124766
+1      40738
+Name: count, dtype: int64
+CELL 14 There are 40,738 readings linked to inserted weather rows. Keeping these readings preserves the measured load and allows a separate evaluation by weather availability.
+CELL 15 ### 1.4 Feature inventory
+
+The inventory separates identifiers, measured quantities, calendar cycles and flags. Numeric site and meter codes label categories. A difference of one between two codes has no physical meaning.
+CELL 16 # Define weather features
+weather_cols = [
+    'air_temperature', 'dew_temperature', 'cloud_coverage',
+    'sea_level_pressure', 'wind_speed', 'wind_direction',
+    'precip_depth_1_hr'
+]
+
+# Identify binary indicators
+flags = [
+    c for c in df.columns
+    if c.endswith('_was_missing')
+    or c.startswith('is_')
+    or c.endswith('_flag')
+]
+
+# Verify binary feature values
+assert df[flags].isin([0, 1]).all().all()
+
+# Classify features
+groups = {
+    'continuous': [
+        'square_feet', 'relative_humidity', 'temp_diff_from_comfort',
+        'air_temperature', 'dew_temperature', 'sea_level_pressure',
+        'wind_speed', 'precip_depth_1_hr'
+    ],
+    'discrete': ['year_built', 'floor_count'],
+    'nominal': ['meter', 'site_id', 'primary_use', 'season'],
+    'ordinal candidate': ['cloud_coverage'],
+    'binary': flags,
+    'cyclical': [
+        'hour', 'day_of_week', 'month', 'day_of_year', 'wind_direction'
+    ],
+    'identifier': ['building_id'],
+    'temporal': ['timestamp'],
+    'target': ['meter_reading']
+}
+
+# Verify complete classification without overlapping groups
+classified_cols = [
+    col for columns in groups.values() for col in columns
+]
+
+assert set(classified_cols) == set(df.columns)
+assert len(classified_cols) == len(set(classified_cols))
+
+# Add feature classifications to the audit table
+for category, columns in groups.items():
+    audit.loc[columns, 'category'] = category
+
+# Display the complete feature summary
+with pd.option_context('display.max_rows', 50):
+    display(audit)
+
+audit.to_csv(out_dir / 'feature_audit.csv', index=True)
+OUT 16                                          dtype  missing  infinite  \
+building_id                              int16        0         0   
+meter                                     int8        0         0   
+timestamp                       datetime64[us]        0         0   
+meter_reading                          float64        0         0   
+hour                                      int8        0         0   
+day_of_week                               int8        0         0   
+month                                     int8        0         0   
+day_of_year                              int16        0         0   
+is_weekend                                int8        0         0   
+is_business_hours                         int8        0         0   
+season                                    int8        0         0   
+site_id                                   int8        0         0   
+primary_use                           category        0         0   
+square_feet                              int32        0         0   
+year_built                               int16        0         0   
+floor_count                               int8        0         0   
+missing_floor_count_flag                  int8        0         0   
+air_temperature                        float32        0         0   
+cloud_coverage                         float32        0         0   
+dew_temperature                        float32        0         0   
+precip_depth_1_hr                      float32        0         0   
+sea_level_pressure                     float32        0         0   
+wind_direction                         float32        0         0   
+wind_speed                             float32        0         0   
+is_synthetic_row                          int8        0         0   
+air_temperature_was_missing               int8        0         0   
+cloud_coverage_was_missing                int8        0         0   
+dew_temperature_was_missing               int8        0         0   
+precip_depth_1_hr_was_missing             int8        0         0   
+sea_level_pressure_was_missing            int8        0         0   
+wind_direction_was_missing                int8        0         0   
+wind_speed_was_missing                    int8        0         0   
+precip_was_missing                        int8        0         0   
+relative_humidity                      float32        0         0   
+temp_diff_from_comfort                 float32        0         0   
+
+                                         category  
+building_id                            identifier  
+meter                                     nominal  
+timestamp                                temporal  
+meter_reading                              target  
+hour                                     cyclical  
+day_of_week                              cyclical  
+month                                    cyclical  
+day_of_year                              cyclical  
+is_weekend                                 binary  
+is_business_hours                          binary  
+season                                    nominal  
+site_id                                   nominal  
+primary_use                               nominal  
+square_feet                            continuous  
+year_built                               discrete  
+floor_count                              discrete  
+missing_floor_count_flag                   binary  
+air_temperature                        continuous  
+cloud_coverage                  ordinal candidate  
+dew_temperature                        continuous  
+precip_depth_1_hr                      continuous  
+sea_level_pressure                     continuous  
+wind_direction                           cyclical  
+wind_speed                             continuous  
+is_synthetic_row                           binary  
+air_temperature_was_missing                binary  
+cloud_coverage_was_missing                 binary  
+dew_temperature_was_missing                binary  
+precip_depth_1_hr_was_missing              binary  
+sea_level_pressure_was_missing             binary  
+wind_direction_was_missing                 binary  
+wind_speed_was_missing                     binary  
+precip_was_missing                         binary  
+relative_humidity                      continuous  
+temp_diff_from_comfort                 continuous  
+CELL 17 ## 2. Chronological evaluation
+
+### 2.1 Expanding training windows
+
+Each training window starts in January and ends before a 45-day validation period. A common hourly timeline places all buildings on the same side of each boundary. November and December are reserved for the final evaluation.
+CELL 18 from matplotlib.patches import Patch
+
+# Define the chronological holdout period
+ts = df['timestamp']
+cut = pd.Timestamp('2016-11-01')
+end = pd.Timestamp('2017-01-01')
+
+# Generate a common hourly timeline for all building-meter combinations
+hours = pd.date_range(ts.min(), cut, freq='h', inclusive='left')
+
+# Define three expanding-window folds with 45-day validation periods
+tscv = TimeSeriesSplit(n_splits=3, test_size=45 * 24)
+
+# Store the start and exclusive end of each validation period
+folds = []
+
+for train_idx, val_idx in tscv.split(hours):
+    folds.append((
+        hours[val_idx[0]],
+        hours[val_idx[-1]] + pd.Timedelta(hours=1)
+    ))
+
+# Create a Boolean mask for observations within a specified period
+def period(start, stop):
+    return ((ts >= start) & (ts < stop)).to_numpy()
+
+
+# Summarize the chronological training, validation and holdout splits
+summary = []
+
+for j, (boundary, stop) in enumerate(folds + [(cut, end)]):
+
+    label = f'Fold {j+1}' if j < len(folds) else 'Final'
+    evaluation = 'Validation' if j < len(folds) else 'Holdout'
+
+    for group, start, finish in [
+        ('Train', hours[0], boundary),
+        (evaluation, boundary, stop)
+    ]:
+        mask = period(start, finish)
+
+        # Record the date range, observation count and percentage
+        summary.append([
+            label,
+            group,
+            start,
+            finish - pd.Timedelta(hours=1),
+            mask.sum(),
+            100 * mask.mean()
+        ])
+
+# Create and display the split summary table
+split_summary = pd.DataFrame(summary, columns=[
+    'Split', 'Period', 'First hour', 'Last hour', 'Rows', 'Rows (%)'
+])
+
+display(split_summary.round({'Rows (%)': 2}))
+
+
+# Define colors for each evaluation period
+colors = {
+    'Train': '#174b69',
+    'Validation': '#109786',
+    'Holdout': '#bd632f'
+}
+
+# Visualize the chronological data splits
+fig, ax = plt.subplots(figsize=(12, 4))
+
+for _, row in split_summary.iterrows():
+
+    # Calculate the duration of each period
+    duration = (
+        row['Last hour'] - row['First hour']
+        + pd.Timedelta(hours=1)
+    )
+
+    ax.barh(
+        row['Split'],
+        duration,
+        left=row['First hour'],
+        color=colors[row['Period']],
+        height=0.65
+    )
+
+# Configure the plot and legend
+ax.legend(
+    handles=[
+        Patch(color=color, label=label)
+        for label, color in colors.items()
+    ],
+    ncol=3
+)
+
+ax.invert_yaxis()
+ax.set_title('Expanding-Window Time-Series Cross-Validation')
+ax.set_xlabel('Date')
+
+plt.tight_layout()
+plt.savefig(fig_dir / 'chronology.png', dpi=150, bbox_inches='tight')
+plt.show()
+
+# Release the temporary Boolean mask
+del mask
+
+split_summary.to_csv(out_dir / 'chronological_splits.csv', index=False)
+OUT 18     Split      Period First hour           Last hour     Rows  Rows (%)
+0  Fold 1       Train 2016-01-01 2016-06-18 23:00:00  3724516     45.61
+1  Fold 1  Validation 2016-06-19 2016-08-02 23:00:00  1022590     12.52
+2  Fold 2       Train 2016-01-01 2016-08-02 23:00:00  4747106     58.14
+3  Fold 2  Validation 2016-08-03 2016-09-16 23:00:00  1018576     12.47
+4  Fold 3       Train 2016-01-01 2016-09-16 23:00:00  5765682     70.61
+5  Fold 3  Validation 2016-09-17 2016-10-31 23:00:00  1020802     12.50
+6   Final       Train 2016-01-01 2016-10-31 23:00:00  6786484     83.11
+7   Final     Holdout 2016-11-01 2016-12-31 23:00:00  1379020     16.89
+OUT 18 <Figure size 1200x400 with 1 Axes>
+CELL 19 The first training period ends on 18 June. Validation then covers 19 June through 31 October in three consecutive blocks. The final split reserves 1,379,020 readings (16.89%) for November and December. This tests a later part of the same year, so it cannot establish year-to-year stability.
+CELL 20 ### 2.2 Leakage audit
+
+The splits keep future targets out of training. The preprocessing pipeline learns its scaling and encoding parameters from each training period. Previously filled weather values remain in the supplied data, together with selected missingness flags. These flags cannot establish when the filled values would have been available. The results therefore describe retrospective estimation with the supplied weather.
+CELL 21 ## 3. Distributions in the first training window
+
+### 3.1 Numerical features and extremes
+
+Each meter observation has equal weight, so buildings with several meters and sites with many buildings contribute more rows. We compare the supplied weather with values flagged as originally reported. The interquartile range (IQR) identifies unusual values without excluding observations.
+CELL 22 # Select observations from the first training fold
+first = period(hours[0], folds[0][0]) & measured
+
+# Select numerical features for distribution analysis
+numeric = (
+    groups['continuous']
+    + groups['discrete']
+    + ['cloud_coverage', 'wind_direction', 'meter_reading']
+)
+
+eda = df.loc[first, numeric]
+
+
+# Calculate descriptive statistics and IQR outliers
+def describe_numeric(data):
+
+    # Descriptive statistics
+    result = data.describe().T
+    result['skew'] = data.skew()
+    result['excess kurtosis'] = data.kurt()
+
+    # Calculate IQR and outlier boundaries
+    iqr = result['75%'] - result['25%']
+
+    lower_bound = result['25%'] - 1.5 * iqr
+    upper_bound = result['75%'] + 1.5 * iqr
+
+    # Calculate outlier counts and percentages
+    outside = data.lt(lower_bound) | data.gt(upper_bound)
+
+    result['outliers'] = outside.sum()
+    result['outlier %'] = 100 * result['outliers'] / result['count']
+
+    return result
+
+
+# Analyze numerical features as supplied in the merged dataset
+stats = describe_numeric(eda)
+display(stats.round(3))
+
+
+# Analyze originally reported weather values separately
+reported_stats = []
+
+for col in weather_cols:
+
+    mask = df.loc[first, col + '_was_missing'].eq(0)
+
+    reported_stats.append(
+        describe_numeric(eda.loc[mask, [col]])
+    )
+
+reported_stats = pd.concat(reported_stats)
+display(reported_stats.round(3))
+
+
+# Inspect potentially invalid precipitation values and cloud coverage codes
+print('Negative precipitation codes:', (eda['precip_depth_1_hr'] < 0).sum())
+
+print('Cloud coverage codes:', sorted(eda['cloud_coverage'].unique()))
+
+
+# Inspect the six largest genuine meter readings in the training fold
+display(
+    df.loc[
+        eda['meter_reading'].nlargest(6).index,
+        key + ['site_id', 'meter_reading']
+    ]
+)
+
+stats.to_csv(out_dir / 'numerical_statistics.csv', index=True)
+
+reported_stats.to_csv(out_dir / 'reported_weather_statistics.csv', index=True)
+OUT 22                             count        mean         std       min  \
+square_feet             3724516.0  120297.995  105240.014  2010.000   
+relative_humidity       3724516.0      60.933      24.617     3.759   
+temp_diff_from_comfort  3724516.0      10.275       7.911     0.000   
+air_temperature         3724516.0      13.206      10.364   -28.800   
+dew_temperature         3724516.0       4.030       9.401   -35.000   
+sea_level_pressure      3724516.0    1015.062       7.817   968.200   
+wind_speed              3724516.0       3.476       2.353     0.000   
+precip_depth_1_hr       3724516.0       0.543       5.783    -1.000   
+year_built              3724516.0    1965.467      21.357  1900.000   
+floor_count             3724516.0       5.282       2.786     1.000   
+cloud_coverage          3724516.0       2.377       2.671     0.000   
+wind_direction          3724516.0     172.069     112.854     0.000   
+meter_reading           3724516.0    9241.883  352162.739     0.000   
+
+                              25%        50%         75%         max    skew  \
+square_feet             50846.000  91254.000  158000.000    764237.0   2.309   
+relative_humidity          42.045     64.545      81.866       100.0  -0.413   
+temp_diff_from_comfort      4.000      8.400      14.900        49.8   1.062   
+air_temperature             6.700     13.900      20.600        45.6  -0.287   
+dew_temperature            -2.200      3.900      10.600        25.0  -0.144   
+sea_level_pressure       1010.200   1015.100    1020.200      1042.6  -0.331   
+wind_speed                  2.100      3.100       4.600        19.0   0.885   
+precip_depth_1_hr           0.000      0.000       0.000       343.0  22.205   
+year_built               1966.000   1966.000    1966.000      2017.0  -0.473   
+floor_count                 4.000      5.000       8.000        26.0   2.456   
+cloud_coverage              0.000      2.000       4.000         9.0   0.908   
+wind_direction             80.000    170.000     270.000       360.0  -0.071   
+meter_reading              22.703    100.000     335.500  21904700.0  45.528   
+
+                        excess kurtosis  outliers  outlier %  
+square_feet                       8.533    174662      4.690  
+relative_humidity                -0.893         0      0.000  
+temp_diff_from_comfort            1.040     62767      1.685  
+air_temperature                   0.068     33598      0.902  
+dew_temperature                  -0.165     20607      0.553  
+sea_level_pressure                1.204     58134      1.561  
+wind_speed                        1.323    129268      3.471  
+precip_depth_1_hr               716.749    351145      9.428  
+year_built                        1.639   1758813     47.223  
+floor_count                      13.543     36693      0.985  
+cloud_coverage                   -0.314         0      0.000  
+wind_direction                   -1.246         0      0.000  
+meter_reading                  2201.601    423577     11.373  
+OUT 22                         count      mean      std    min     25%     50%  \
+air_temperature     3699107.0    13.282   10.312  -28.8     6.7    13.9   
+dew_temperature     3698062.0     4.078    9.373  -35.0    -2.2     3.9   
+cloud_coverage      1966852.0     1.727    2.387    0.0     0.0     0.0   
+sea_level_pressure  3432676.0  1015.185    7.626  968.2  1010.3  1015.1   
+wind_speed          3688792.0     3.476    2.356    0.0     2.1     3.1   
+wind_direction      3423944.0   174.676  113.690    0.0    80.0   180.0   
+precip_depth_1_hr   2838050.0     0.713    6.615   -1.0     0.0     0.0   
+
+                       75%     max       skew  excess kurtosis  outliers  \
+air_temperature       20.6    45.6  -0.282000         0.078000     32626   
+dew_temperature       10.6    25.0  -0.141000        -0.160000     20327   
+cloud_coverage         2.0     9.0   1.333000         0.826000    211721   
+sea_level_pressure  1020.2  1042.6  -0.233000         1.000000     47299   
+wind_speed             4.6    19.0   0.884000         1.315000    128604   
+wind_direction       280.0   360.0  -0.103000        -1.263000         0   
+precip_depth_1_hr      0.0   343.0  19.386999       546.484009    351145   
+
+                    outlier %  
+air_temperature         0.882  
+dew_temperature         0.550  
+cloud_coverage         10.764  
+sea_level_pressure      1.378  
+wind_speed              3.486  
+wind_direction          0.000  
+precip_depth_1_hr      12.373  
+OUT 22 Negative precipitation codes: 200457
+Cloud coverage codes: [np.float32(0.0), np.float32(1.0), np.float32(2.0), np.float32(3.0), np.float32(4.0), np.float32(5.0), np.float32(6.0), np.float32(7.0), np.float32(8.0), np.float32(9.0)]
+
+OUT 22          building_id  meter           timestamp  site_id  meter_reading
+6447350         1099      2 2016-06-13 09:00:00       13     21904700.0
+6447278         1099      2 2016-06-10 09:00:00       13     21889900.0
+6447277         1099      2 2016-06-10 08:00:00       13     21874500.0
+6447349         1099      2 2016-06-13 08:00:00       13     21844500.0
+6445130         1099      2 2016-03-12 21:00:00       13     21724400.0
+6447231         1099      2 2016-06-08 10:00:00       13     21536100.0
+CELL 23 # Visualize numerical distributions and potential outliers
+def distribution_plots(frame, columns, plot_stats):
+
+    # Select a reproducible sample
+    sample = frame.sample(
+        n=min(len(frame), 20_000),
+        random_state=SEED
+    )
+
+    # Create one histogram and one boxplot per feature
+    fig, axes = plt.subplots(
+        len(columns), 2,
+        figsize=(12, 2.5 * len(columns)),
+        squeeze=False
+    )
+
+    for col, (left, right) in zip(columns, axes):
+
+        # Plot the feature distribution
+        sns.histplot(x=sample[col], bins=50,
+                     color='#126782', ax=left)
+
+        left.set_title(f"Skewness: {plot_stats.loc[col, 'skew']:.2f}")
+        left.set_ylabel('Frequency')
+
+        # Plot the feature dispersion and outliers
+        sns.boxplot(x=sample[col], color='#8bd0bc',
+                    fliersize=2, ax=right)
+
+        right.set_title(f"Outliers: {plot_stats.loc[col, 'outlier %']:.2f}%")
+
+    plt.tight_layout()
+    plt.savefig(fig_dir / f'distribution_{columns[0]}.png', dpi=150, bbox_inches='tight')
+    plt.show()
+
+
+# Visualize numerical features
+distribution_plots(eda, numeric[:6], stats)
+distribution_plots(eda, numeric[6:], stats)
+OUT 23 <Figure size 1200x1500 with 12 Axes>
+OUT 23 <Figure size 1200x1750 with 14 Axes>
+CELL 24 The median meter reading is 100, while the maximum reaches 21,904,700 for steam at building 1099. Such readings can dominate squared errors in original units. An IQR flag alone does not establish a fault. For example, both quartiles for construction year are 1966, so every other year falls outside the fences.
+CELL 25 ### 3.2 Category counts and frequencies
+
+Frequencies describe the share of hourly observations in the first training window. A building's share depends on the number of meters and the hours observed.
+CELL 26 # Select features for frequency and cardinality analysis
+cat_fields = (
+    groups['nominal']
+    + ['building_id']
+    + flags
+    + groups['cyclical']
+)
+
+# Calculate the number of training observations
+n_train = first.sum()
+
+# Calculate feature frequencies and percentages
+freq = {}
+cat_summary = []
+
+for col in cat_fields:
+
+    counts = df.loc[first, col].value_counts()
+
+    # Exclude unused categorical levels
+    counts = counts[counts > 0]
+
+    freq[col] = pd.DataFrame({
+        'rows': counts,
+        'percent': 100 * counts / n_train
+    })
+
+    # Record cardinality and mode statistics
+    cat_summary.append([
+        col,
+        len(counts),
+        counts.index[0],
+        counts.iloc[0],
+        100 * counts.iloc[0] / n_train
+    ])
+
+# Display the categorical feature summary
+cat_summary = pd.DataFrame(cat_summary, columns=[
+    'Feature', 'Levels', 'Mode', 'Mode Rows', 'Mode %'
+]).set_index('Feature')
+
+display(cat_summary.round(2))
+
+# Display the most frequent nominal categories and building IDs
+display(pd.concat({
+    col: freq[col].head(15)
+    for col in groups['nominal'] + ['building_id']
+}))
+
+# Save the complete frequency analysis
+frequencies = pd.concat(freq, names=['feature', 'value'])
+display(frequencies.round(2))
+frequencies.to_csv(out_dir / 'training_frequencies.csv')
+
+cat_summary.to_csv(out_dir / 'categorical_summary.csv', index=True)
+OUT 26                                 Levels       Mode  Mode Rows  Mode %
+Feature                                                             
+meter                                4          0    2108643   56.62
+site_id                             15          9     696250   18.69
+primary_use                          1  Education    3724516  100.00
+season                               3          1    2024779   54.36
+building_id                        545       1232      16320    0.44
+is_weekend                           2          0    2651634   71.19
+is_business_hours                    2          0    2509807   67.39
+missing_floor_count_flag             2          1    2838527   76.21
+is_synthetic_row                     2          0    3700274   99.35
+air_temperature_was_missing          2          0    3699107   99.32
+cloud_coverage_was_missing           2          0    1966852   52.81
+dew_temperature_was_missing          2          0    3698062   99.29
+precip_depth_1_hr_was_missing        2          0    2838050   76.20
+sea_level_pressure_was_missing       2          0    3432676   92.16
+wind_direction_was_missing           2          0    3423944   91.93
+wind_speed_was_missing               2          0    3688792   99.04
+precip_was_missing                   2          0    2838050   76.20
+hour                                24         22     155386    4.17
+day_of_week                          7          4     548186   14.72
+month                                6          5     703471   18.89
+day_of_year                        170         92      22774    0.61
+wind_direction                      79        0.0     451626   12.13
+OUT 26                           rows     percent
+meter       0          2108643   56.615222
+            1           824421   22.134983
+            2           510300   13.701109
+            3           281152    7.548686
+site_id     9           696250   18.693704
+            2           586168   15.738099
+            3           365006    9.800092
+            14          309193    8.301562
+            15          266093    7.144365
+            4           254116    6.822793
+            13          236508    6.350033
+            5           199920    5.367677
+            7           169727    4.557022
+            0           150355    4.036900
+            1           122392    3.286118
+            6           115839    3.110176
+            10          115359    3.097288
+            12           81591    2.190647
+            11           55999    1.503524
+primary_use Education  3724516  100.000000
+season      1          2024779   54.363547
+            0          1291316   34.670706
+            2           408421   10.965747
+building_id 1232         16320    0.438178
+            1298         16320    0.438178
+            1301         16317    0.438097
+            1259         16296    0.437533
+            1258         13891    0.372961
+            1080         12240    0.328633
+            1140         12240    0.328633
+            1156         12240    0.328633
+            1191         12240    0.328633
+            1227         12240    0.328633
+            1233         12240    0.328633
+            1234         12240    0.328633
+            1250         12240    0.328633
+            1251         12240    0.328633
+            1252         12240    0.328633
+OUT 26                          rows  percent
+feature        value                  
+meter          0      2108643    56.62
+               1       824421    22.13
+               2       510300    13.70
+               3       281152     7.55
+site_id        9       696250    18.69
+...                       ...      ...
+wind_direction 202.0       75     0.00
+               174         53     0.00
+               84          53     0.00
+               198.0       53     0.00
+               196.0       53     0.00
+
+[878 rows x 2 columns]
+CELL 27 Education is the only use category. Electricity accounts for 56.6% of the first training window, so pooled errors give it more weight than the other meter types. The 545 building IDs justify a compact embedding. Business-hour and weekend flags describe the calendar and cannot confirm classroom occupancy.
+
+### 3.3 Treatment decisions
+
+Air and dew temperatures have relatively symmetric distributions. Reported wind speed has 3.49% of values outside the IQR fences, supporting robust scaling. Floor area has a long right tail (skewness 2.31), which motivates log scaling. Both rainfall quartiles are zero, so the IQR cannot distinguish rainfall intensity. The 200,457 negative precipitation codes are handled within the pipeline.
+CELL 28 # Define numerical feature groups according to their required scaling
+standard_features = ['air_temperature', 'dew_temperature']
+
+robust_features = ['wind_speed']
+
+log_standard_features = ['square_feet', 'precip_depth_1_hr']
+
+# Define categorical and cyclical features
+nominal_features = ['site_id', 'meter']
+
+cyclical_features = [
+    'hour', 'day_of_week', 'day_of_year', 'wind_direction'
+]
+
+# Define binary features to retain without scaling
+binary_features = [
+    'is_weekend',
+    'is_business_hours',
+    'precip_depth_1_hr_was_missing'
+] + [
+    col + '_was_missing'
+    for col in standard_features + robust_features + ['wind_direction']
+]
+
+# Define the categorical identifier for the embedding layer
+embedding_features = ['building_id']
+
+# Combine the features intended for the ColumnTransformer
+inputs = (
+    standard_features
+    + robust_features
+    + log_standard_features
+    + nominal_features
+    + cyclical_features
+    + binary_features
+)
+
+# Identify columns excluded from the numerical input matrix
+excluded_features = [
+    col for col in df.columns
+    if col not in inputs + embedding_features
+]
+
+
+# Create the preprocessing recommendation table
+plan = audit[['category']].join(
+    stats[['skew', 'outliers', 'outlier %']]
+)
+
+# Summarize categorical distributions
+plan['distribution'] = 'Not applicable'
+
+for col in freq:
+    plan.loc[col, 'distribution'] = f'{len(freq[col])} levels'
+
+# Summarize numerical distributions
+for col in numeric:
+
+    row = stats.loc[col]
+
+    plan.loc[col, 'distribution'] = (
+        f"Q1 / Median / Q3 = "
+        f"{row['25%']:.2f} / {row['50%']:.2f} / {row['75%']:.2f}"
+    )
+
+
+# Assign preprocessing recommendations
+def recommend(names, transform, encoder, reason):
+
+    plan.loc[names, [
+        'transform', 'scaler or encoder', 'reason'
+    ]] = [transform, encoder, reason]
+
+
+# Numerical transformations
+recommend(
+    standard_features, 'None', 'StandardScaler',
+    'Near-symmetric numerical distributions'
+)
+
+recommend(
+    robust_features, 'None', 'RobustScaler',
+    'Positive tail and usable IQR'
+)
+
+recommend(
+    ['square_feet'], 'Log1p', 'StandardScaler',
+    'Positive right-skewed distribution'
+)
+
+recommend(
+    ['precip_depth_1_hr'], 'Handle negative codes + Log1p',
+    'StandardScaler', 'Zero IQR and heavy right tail'
+)
+
+# Categorical and cyclical encoding
+recommend(
+    nominal_features, 'None', 'OneHotEncoder',
+    'Low-cardinality nominal features'
+)
+
+recommend(
+    embedding_features, 'Category codes', 'Embedding',
+    'High-cardinality building identifier'
+)
+
+recommend(
+    cyclical_features, 'Sine and cosine', 'None',
+    'Preserve periodic relationships'
+)
+
+recommend(
+    binary_features, 'Passthrough', 'None',
+    'Already represented as binary values'
+)
+
+# Features excluded from the initial baseline
+recommend(
+    excluded_features, 'Omit', 'None',
+    'Not selected for the initial baseline'
+)
+
+recommend(
+    ['primary_use'], 'Omit', 'None',
+    'Constant feature: Education'
+)
+
+recommend(
+    ['month', 'season'], 'Omit', 'None',
+    'Annual cycle represented by day_of_year'
+)
+
+recommend(
+    ['year_built', 'floor_count', 'missing_floor_count_flag'],
+    'Omit', 'None', 'Catalog data quality limitations'
+)
+
+recommend(
+    ['relative_humidity', 'temp_diff_from_comfort'],
+    'Omit', 'None', 'Derived features; evaluate separately'
+)
+
+recommend(
+    ['cloud_coverage', 'sea_level_pressure'],
+    'Omit', 'None', 'Original weather data quality limitations'
+)
+
+# Define the timestamp and target treatments separately
+recommend(
+    ['timestamp'], 'Temporal key', 'None',
+    'Chronological splitting and sequence generation'
+)
+
+recommend(
+    ['meter_reading'], 'Log1p', 'None',
+    'Nonnegative and extremely right-skewed target'
+)
+
+# Display the complete preprocessing recommendation table
+with pd.option_context('display.max_columns', None,
+                       'display.max_colwidth', 65):
+
+    display(plan.round(3))
+
+plan.to_csv(out_dir / 'preprocessing_recommendations.csv', index=True)
+OUT 28                                          category    skew   outliers  \
+building_id                            identifier     NaN        NaN   
+meter                                     nominal     NaN        NaN   
+timestamp                                temporal     NaN        NaN   
+meter_reading                              target  45.528   423577.0   
+hour                                     cyclical     NaN        NaN   
+day_of_week                              cyclical     NaN        NaN   
+month                                    cyclical     NaN        NaN   
+day_of_year                              cyclical     NaN        NaN   
+is_weekend                                 binary     NaN        NaN   
+is_business_hours                          binary     NaN        NaN   
+season                                    nominal     NaN        NaN   
+site_id                                   nominal     NaN        NaN   
+primary_use                               nominal     NaN        NaN   
+square_feet                            continuous   2.309   174662.0   
+year_built                               discrete  -0.473  1758813.0   
+floor_count                              discrete   2.456    36693.0   
+missing_floor_count_flag                   binary     NaN        NaN   
+air_temperature                        continuous  -0.287    33598.0   
+cloud_coverage                  ordinal candidate   0.908        0.0   
+dew_temperature                        continuous  -0.144    20607.0   
+precip_depth_1_hr                      continuous  22.205   351145.0   
+sea_level_pressure                     continuous  -0.331    58134.0   
+wind_direction                           cyclical  -0.071        0.0   
+wind_speed                             continuous   0.885   129268.0   
+is_synthetic_row                           binary     NaN        NaN   
+air_temperature_was_missing                binary     NaN        NaN   
+cloud_coverage_was_missing                 binary     NaN        NaN   
+dew_temperature_was_missing                binary     NaN        NaN   
+precip_depth_1_hr_was_missing              binary     NaN        NaN   
+sea_level_pressure_was_missing             binary     NaN        NaN   
+wind_direction_was_missing                 binary     NaN        NaN   
+wind_speed_was_missing                     binary     NaN        NaN   
+precip_was_missing                         binary     NaN        NaN   
+relative_humidity                      continuous  -0.413        0.0   
+temp_diff_from_comfort                 continuous   1.062    62767.0   
+
+                                outlier %  \
+building_id                           NaN   
+meter                                 NaN   
+timestamp                             NaN   
+meter_reading                      11.373   
+hour                                  NaN   
+day_of_week                           NaN   
+month                                 NaN   
+day_of_year                           NaN   
+is_weekend                            NaN   
+is_business_hours                     NaN   
+season                                NaN   
+site_id                               NaN   
+primary_use                           NaN   
+square_feet                         4.690   
+year_built                         47.223   
+floor_count                         0.985   
+missing_floor_count_flag              NaN   
+air_temperature                     0.902   
+cloud_coverage                      0.000   
+dew_temperature                     0.553   
+precip_depth_1_hr                   9.428   
+sea_level_pressure                  1.561   
+wind_direction                      0.000   
+wind_speed                          3.471   
+is_synthetic_row                      NaN   
+air_temperature_was_missing           NaN   
+cloud_coverage_was_missing            NaN   
+dew_temperature_was_missing           NaN   
+precip_depth_1_hr_was_missing         NaN   
+sea_level_pressure_was_missing        NaN   
+wind_direction_was_missing            NaN   
+wind_speed_was_missing                NaN   
+precip_was_missing                    NaN   
+relative_humidity                   0.000   
+temp_diff_from_comfort              1.685   
+
+                                                                      distribution  \
+building_id                                                             545 levels   
+meter                                                                     4 levels   
+timestamp                                                           Not applicable   
+meter_reading                           Q1 / Median / Q3 = 22.70 / 100.00 / 335.50   
+hour                                                                     24 levels   
+day_of_week                                                               7 levels   
+month                                                                     6 levels   
+day_of_year                                                             170 levels   
+is_weekend                                                                2 levels   
+is_business_hours                                                         2 levels   
+season                                                                    3 levels   
+site_id                                                                  15 levels   
+primary_use                                                               1 levels   
+square_feet                     Q1 / Median / Q3 = 50846.00 / 91254.00 / 158000.00   
+year_built                          Q1 / Median / Q3 = 1966.00 / 1966.00 / 1966.00   
+floor_count                                  Q1 / Median / Q3 = 4.00 / 5.00 / 8.00   
+missing_floor_count_flag                                                  2 levels   
+air_temperature                            Q1 / Median / Q3 = 6.70 / 13.90 / 20.60   
+cloud_coverage                               Q1 / Median / Q3 = 0.00 / 2.00 / 4.00   
+dew_temperature                            Q1 / Median / Q3 = -2.20 / 3.90 / 10.60   
+precip_depth_1_hr                            Q1 / Median / Q3 = 0.00 / 0.00 / 0.00   
+sea_level_pressure                  Q1 / Median / Q3 = 1010.20 / 1015.10 / 1020.20   
+wind_direction                          Q1 / Median / Q3 = 80.00 / 170.00 / 270.00   
+wind_speed                                   Q1 / Median / Q3 = 2.10 / 3.10 / 4.60   
+is_synthetic_row                                                          2 levels   
+air_temperature_was_missing                                               2 levels   
+cloud_coverage_was_missing                                                2 levels   
+dew_temperature_was_missing                                               2 levels   
+precip_depth_1_hr_was_missing                                             2 levels   
+sea_level_pressure_was_missing                                            2 levels   
+wind_direction_was_missing                                                2 levels   
+wind_speed_was_missing                                                    2 levels   
+precip_was_missing                                                        2 levels   
+relative_humidity                         Q1 / Median / Q3 = 42.04 / 64.55 / 81.87   
+temp_diff_from_comfort                      Q1 / Median / Q3 = 4.00 / 8.40 / 14.90   
+
+                                                    transform  \
+building_id                                    Category codes   
+meter                                                    None   
+timestamp                                        Temporal key   
+meter_reading                                           Log1p   
+hour                                          Sine and cosine   
+day_of_week                                   Sine and cosine   
+month                                                    Omit   
+day_of_year                                   Sine and cosine   
+is_weekend                                        Passthrough   
+is_business_hours                                 Passthrough   
+season                                                   Omit   
+site_id                                                  None   
+primary_use                                              Omit   
+square_feet                                             Log1p   
+year_built                                               Omit   
+floor_count                                              Omit   
+missing_floor_count_flag                                 Omit   
+air_temperature                                          None   
+cloud_coverage                                           Omit   
+dew_temperature                                          None   
+precip_depth_1_hr               Handle negative codes + Log1p   
+sea_level_pressure                                       Omit   
+wind_direction                                Sine and cosine   
+wind_speed                                               None   
+is_synthetic_row                                         Omit   
+air_temperature_was_missing                       Passthrough   
+cloud_coverage_was_missing                               Omit   
+dew_temperature_was_missing                       Passthrough   
+precip_depth_1_hr_was_missing                     Passthrough   
+sea_level_pressure_was_missing                           Omit   
+wind_direction_was_missing                        Passthrough   
+wind_speed_was_missing                            Passthrough   
+precip_was_missing                                       Omit   
+relative_humidity                                        Omit   
+temp_diff_from_comfort                                   Omit   
+
+                               scaler or encoder  \
+building_id                            Embedding   
+meter                              OneHotEncoder   
+timestamp                                   None   
+meter_reading                               None   
+hour                                        None   
+day_of_week                                 None   
+month                                       None   
+day_of_year                                 None   
+is_weekend                                  None   
+is_business_hours                           None   
+season                                      None   
+site_id                            OneHotEncoder   
+primary_use                                 None   
+square_feet                       StandardScaler   
+year_built                                  None   
+floor_count                                 None   
+missing_floor_count_flag                    None   
+air_temperature                   StandardScaler   
+cloud_coverage                              None   
+dew_temperature                   StandardScaler   
+precip_depth_1_hr                 StandardScaler   
+sea_level_pressure                          None   
+wind_direction                              None   
+wind_speed                          RobustScaler   
+is_synthetic_row                            None   
+air_temperature_was_missing                 None   
+cloud_coverage_was_missing                  None   
+dew_temperature_was_missing                 None   
+precip_depth_1_hr_was_missing               None   
+sea_level_pressure_was_missing              None   
+wind_direction_was_missing                  None   
+wind_speed_was_missing                      None   
+precip_was_missing                          None   
+relative_humidity                           None   
+temp_diff_from_comfort                      None   
+
+                                                                         reason  
+building_id                                High-cardinality building identifier  
+meter                                          Low-cardinality nominal features  
+timestamp                       Chronological splitting and sequence generation  
+meter_reading                     Nonnegative and extremely right-skewed target  
+hour                                            Preserve periodic relationships  
+day_of_week                                     Preserve periodic relationships  
+month                                   Annual cycle represented by day_of_year  
+day_of_year                                     Preserve periodic relationships  
+is_weekend                                 Already represented as binary values  
+is_business_hours                          Already represented as binary values  
+season                                  Annual cycle represented by day_of_year  
+site_id                                        Low-cardinality nominal features  
+primary_use                                         Constant feature: Education  
+square_feet                                  Positive right-skewed distribution  
+year_built                                     Catalog data quality limitations  
+floor_count                                    Catalog data quality limitations  
+missing_floor_count_flag                       Catalog data quality limitations  
+air_temperature                          Near-symmetric numerical distributions  
+cloud_coverage                        Original weather data quality limitations  
+dew_temperature                          Near-symmetric numerical distributions  
+precip_depth_1_hr                                 Zero IQR and heavy right tail  
+sea_level_pressure                    Original weather data quality limitations  
+wind_direction                                  Preserve periodic relationships  
+wind_speed                                         Positive tail and usable IQR  
+is_synthetic_row                          Not selected for the initial baseline  
+air_temperature_was_missing                Already represented as binary values  
+cloud_coverage_was_missing                Not selected for the initial baseline  
+dew_temperature_was_missing                Already represented as binary values  
+precip_depth_1_hr_was_missing              Already represented as binary values  
+sea_level_pressure_was_missing            Not selected for the initial baseline  
+wind_direction_was_missing                 Already represented as binary values  
+wind_speed_was_missing                     Already represented as binary values  
+precip_was_missing                        Not selected for the initial baseline  
+relative_humidity                         Derived features; evaluate separately  
+temp_diff_from_comfort                    Derived features; evaluate separately  
+CELL 29 The selected inputs represent weather, timing, floor area, site and energy service. Nearly half the first training rows carry a cloud-cover missingness flag, limiting how confidently the supplied cloud values can be interpreted. Month and season would overlap with the annual cycle already represented by day of year.
+CELL 30 ## 4. Fold-specific preprocessing
+
+### 4.1 Feature transformations
+
+The pipeline retains supplied weather values and treats negative precipitation codes as missing before median replacement. Site and meter use one-hot encoding. Sine and cosine pairs keep adjacent hours close across midnight and wind directions close across north. Building identity enters through a separate embedding.
+CELL 31 from sklearn.pipeline import Pipeline
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import (
+    StandardScaler,
+    RobustScaler,
+    OneHotEncoder,
+    FunctionTransformer
+)
+
+
+# Define cyclical encoding
+def cyclical_encoding(X):
+
+    periods = {
+        'hour': 24,
+        'day_of_week': 7,
+        'day_of_year': np.where(
+            X['timestamp'].dt.is_leap_year, 366, 365
+        ),
+        'wind_direction': 360
+    }
+
+    encoded = pd.DataFrame(index=X.index)
+
+    for col, period in periods.items():
+
+        values = X[col] - 1 if col == 'day_of_year' else X[col]
+
+        encoded[f'{col}_sin'] = np.sin(2 * np.pi * values / period)
+        encoded[f'{col}_cos'] = np.cos(2 * np.pi * values / period)
+
+    return encoded
+
+
+# Define cyclical output feature names
+def cycle_names(transformer, input_features):
+    return [
+        f'{col}_{suffix}'
+        for col in input_features if col != 'timestamp'
+        for suffix in ['sin', 'cos']
+    ]
+
+
+# Replace invalid negative precipitation codes with NaN
+def valid_precipitation(X):
+    return X.where(X >= 0)
+
+
+# Logarithmic transformation followed by standard scaling
+log_pipeline = Pipeline([
+    ('log', FunctionTransformer(np.log1p,
+                                feature_names_out='one-to-one')),
+    ('scaler', StandardScaler())
+])
+
+# Precipitation transformation and scaling
+rain_pipeline = Pipeline([
+    ('invalid_codes', FunctionTransformer(
+        valid_precipitation, feature_names_out='one-to-one'
+    )),
+    ('imputer', SimpleImputer(strategy='median')),
+    ('log', FunctionTransformer(np.log1p,
+                                feature_names_out='one-to-one')),
+    ('scaler', StandardScaler())
+])
+
+# Combine all feature transformations
+preprocessor = ColumnTransformer(
+    transformers=[
+        ('standard', StandardScaler(), standard_features),
+
+        ('robust', RobustScaler(), robust_features),
+
+        ('log_standard', log_pipeline, ['square_feet']),
+
+        ('rain', rain_pipeline, ['precip_depth_1_hr']),
+
+        ('nominal', OneHotEncoder(
+            handle_unknown='ignore',
+            sparse_output=False,
+            dtype=np.float32
+        ), nominal_features),
+
+        ('cyclical', FunctionTransformer(
+            cyclical_encoding,
+            feature_names_out=cycle_names
+        ), cyclical_features + ['timestamp']),
+
+        ('binary', 'passthrough', binary_features)
+    ],
+    remainder='drop',
+    verbose_feature_names_out=False
+)
+preprocessor
+OUT 31 ColumnTransformer(transformers=[('standard', StandardScaler(),
+                                 ['air_temperature', 'dew_temperature']),
+                                ('robust', RobustScaler(), ['wind_speed']),
+                                ('log_standard',
+                                 Pipeline(steps=[('log',
+                                                  FunctionTransformer(feature_names_out='one-to-one',
+                                                                      func=<ufunc 'log1p'>)),
+                                                 ('scaler', StandardScaler())]),
+                                 ['square_feet']),
+                                ('rain',
+                                 Pipeline(steps=[('invalid_codes',
+                                                  FunctionT...
+                                                     func=<function cyclical_encoding at 0x000001A9535593A0>),
+                                 ['hour', 'day_of_week', 'day_of_year',
+                                  'wind_direction', 'timestamp']),
+                                ('binary', 'passthrough',
+                                 ['is_weekend', 'is_business_hours',
+                                  'precip_depth_1_hr_was_missing',
+                                  'air_temperature_was_missing',
+                                  'dew_temperature_was_missing',
+                                  'wind_speed_was_missing',
+                                  'wind_direction_was_missing'])],
+                  verbose_feature_names_out=False)
+CELL 32 ### 4.2 First training and validation matrices
+
+We fit the transformations on the first training period and apply them unchanged to validation. Both matrices use the same column order and single-precision values.
+CELL 33 # Select the first chronological fold
+boundary, stop = folds[0]
+
+train_mask = period(hours[0], boundary)
+val_mask = period(boundary, stop)
+
+# Extract training and validation features
+X_train = df.loc[train_mask, inputs + ['timestamp']]
+X_valid = df.loc[val_mask, inputs + ['timestamp']]
+
+# Fit and transform training features
+pipe = preprocessor
+x_train = pipe.fit_transform(X_train).astype(np.float32, copy=False)
+
+# Transform validation features using the fitted pipeline
+x_valid = pipe.transform(X_valid).astype(np.float32, copy=False)
+
+# Extract transformed feature names
+names = pipe.get_feature_names_out().tolist()
+
+# Identify unique training buildings for the embedding layer
+buildings = pd.Index(df.loc[train_mask, 'building_id'].unique()).sort_values()
+
+# Verify the transformed feature matrices
+assert np.isfinite(x_train).all()
+assert np.isfinite(x_valid).all()
+assert x_train.shape[1] == x_valid.shape[1] == len(names)
+
+# Display preprocessing results
+print('Training shape:', x_train.shape)
+print('Validation shape:', x_valid.shape)
+print('Number of transformed features:', len(names))
+print('Number of buildings:', len(buildings))
+print('Data type:', x_train.dtype)
+
+display(pd.DataFrame({'Transformed features': names}))
+OUT 33 Training shape: (3724516, 39)
+Validation shape: (1022590, 39)
+Number of transformed features: 39
+Number of buildings: 545
+Data type: float32
+
+OUT 33              Transformed features
+0                 air_temperature
+1                 dew_temperature
+2                      wind_speed
+3                     square_feet
+4               precip_depth_1_hr
+5                       site_id_0
+6                       site_id_1
+7                       site_id_2
+8                       site_id_3
+9                       site_id_4
+10                      site_id_5
+11                      site_id_6
+12                      site_id_7
+13                      site_id_9
+14                     site_id_10
+15                     site_id_11
+16                     site_id_12
+17                     site_id_13
+18                     site_id_14
+19                     site_id_15
+20                        meter_0
+21                        meter_1
+22                        meter_2
+23                        meter_3
+24                       hour_sin
+25                       hour_cos
+26                day_of_week_sin
+27                day_of_week_cos
+28                day_of_year_sin
+29                day_of_year_cos
+30             wind_direction_sin
+31             wind_direction_cos
+32                     is_weekend
+33              is_business_hours
+34  precip_depth_1_hr_was_missing
+35    air_temperature_was_missing
+36    dew_temperature_was_missing
+37         wind_speed_was_missing
+38     wind_direction_was_missing
+CELL 34 Both matrices contain 39 finite features per hour. Fitting on 3,724,516 earlier readings keeps the 1,022,590 validation rows from influencing the scaling parameters.
+CELL 35 ## 5. Target transformation
+
+We use `log1p` to keep zero readings and compress the upper tail. With nonnegative predictions, minimizing mean squared error on this scale gives the same ranking as minimizing RMSLE on the original readings.
+CELL 36 # Transform genuine meter readings into logarithmic targets
+def target_log(rows):
+
+    readings = df.loc[rows, 'meter_reading'].to_numpy()
+
+    # Verify that the target contains valid nonnegative values
+    assert np.isfinite(readings).all() and (readings >= 0).all()
+
+    return np.log1p(readings).astype(np.float32)
+
+
+# Compare the original and logarithmic training targets
+targets = pd.DataFrame({
+    'original': df.loc[first, 'meter_reading'].to_numpy(),
+    'log1p': target_log(first)
+})
+
+# Compare descriptive statistics and outliers
+target_stats = describe_numeric(targets)
+display(target_stats.round(3))
+
+# Visualize the target before and after transformation
+distribution_plots(targets, targets.columns, target_stats)
+
+# Release temporary dataframes
+del eda, targets
+
+target_stats.to_csv(out_dir / 'target_statistics.csv', index=True)
+OUT 36               count      mean         std  min     25%      50%      75%  \
+original  3724516.0  9241.883  352162.739  0.0  22.703  100.000  335.500   
+log1p     3724516.0     4.293       2.255  0.0   3.166    4.615    5.819   
+
+                   max    skew  excess kurtosis  outliers  outlier %  
+original  2.190470e+07  45.528         2201.601    423577     11.373  
+log1p     1.690200e+01  -0.325            0.154      6971      0.187  
+OUT 36 <Figure size 1200x500 with 4 Axes>
+CELL 37 In the first training period, skewness fell from 45.53 to -0.33 and the share outside the IQR fences fell from 11.37% to 0.19%. All readings remain in the data. Training on this scale gives less weight to large absolute errors at high loads, so low RMSLE alone cannot establish accurate peak estimates.
+CELL 38 ## 6. Consecutive windows and data loading
+
+### 6.1 Temporal continuity and sequence eligibility
+
+Each building and meter starts a new sequence after a gap. A window of length *L* requires *L* consecutive hourly observations through the target hour. The sequence may start before a validation boundary because it contains explanatory features only.
+CELL 39 # import torch
+# from torch import nn
+# from torch.utils.data import Dataset, DataLoader
+# import optuna
+
+# device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+# print(torch.__version__, optuna.__version__, device)
+# if device.type == 'cuda':
+#     print(torch.cuda.get_device_name())
+#     torch.backends.cudnn.benchmark = False
+#     torch.backends.cudnn.deterministic = True
+# else:
+#     torch.set_num_threads(6)
+# torch.manual_seed(SEED)
+# np.random.seed(SEED)
+
+# assert df[pair].drop_duplicates().reset_index(drop=True).equals(
+#     df.loc[~same_pair, pair].sort_values(pair, ignore_index=True))
+# restart = (~same_pair | ts.diff().ne(pd.Timedelta(hours=1))).to_numpy()
+# position = np.arange(len(df), dtype=np.int32)
+# run_length = position - np.maximum.accumulate(np.where(restart, position, 0)) + 1
+# del position, restart
+# lengths = [12, 24, 48]
+# common_length = max(lengths)
+
+# def endpoints(start, stop, length, limit=None):
+#     eligible = np.flatnonzero(period(start, stop) & measured & (run_length >= length))
+#     if limit and len(eligible) > limit:
+#         # Sample across the whole period and panel, with a fixed seed.
+#         eligible = np.sort(np.random.default_rng(SEED).choice(eligible, limit, replace=False))
+#     assert measured[eligible].all() and (run_length[eligible] >= length).all()
+#     return eligible
+
+# for length in lengths:
+#     print(length, 'hours, eligible fold 1 training rows', len(endpoints(hours[0], boundary, length)))
+CELL 40 # %pip install torch
+CELL 41 import torch
+from torch import nn
+from torch.utils.data import Dataset, DataLoader
+
+# Select GPU if available; otherwise, use CPU
+device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+# Set random seeds for reproducibility
+torch.manual_seed(SEED)
+np.random.seed(SEED)
+
+print('Device:', device)
+
+# Identify consecutive observations belonging to the same building-meter pair
+same_pair = (
+    df['building_id'].eq(df['building_id'].shift())
+    & df['meter'].eq(df['meter'].shift())
+)
+
+# Verify that each building-meter series occupies a contiguous block
+assert (~same_pair).sum() == df.groupby(pair, observed=True).ngroups
+
+# Identify the beginning of each continuous hourly segment
+restart = (
+    ~same_pair
+    | ts.diff().ne(pd.Timedelta(hours=1))
+).to_numpy()
+
+# Calculate the consecutive hourly run length at each observation
+position = np.arange(len(df), dtype=np.int32)
+
+run_length = (
+    position
+    - np.maximum.accumulate(np.where(restart, position, 0))
+    + 1
+)
+
+# Release temporary arrays
+del position, restart
+
+# Define candidate sequence lengths
+lengths = [12, 24, 48]
+common_length = max(lengths)
+
+
+# Identify valid prediction endpoints within a chronological period
+def endpoints(start, stop, length, limit=None):
+
+    eligible = np.flatnonzero(
+        period(start, stop)
+        & measured
+        & (run_length >= length)
+    )
+
+    # Optionally sample eligible endpoints to reduce training costs
+    if limit is not None and len(eligible) > limit:
+
+        eligible = np.sort(
+            np.random.default_rng(SEED).choice(
+                eligible, limit, replace=False
+            )
+        )
+
+    return eligible
+
+
+# Display the available training sequences for each candidate length
+for length in lengths:
+
+    count = len(endpoints(hours[0], boundary, length))
+
+    print(f'{length}-hour sequences: {count:,}')
+OUT 41 Device: cuda
+
+OUT 41 12-hour sequences: 3,675,366
+24-hour sequences: 3,630,878
+48-hour sequences: 3,555,687
+
+CELL 42 ### 6.2 Sequence coverage before sampling
+
+A continuous segment of *n* hours supplies up to *n - L + 1* endpoints when *n* is at least *L*. Earlier rows in a usable segment provide context. Shorter segments cannot supply a full window.
+CELL 43 # Identify the starting position and size of each continuous segment
+starts = np.flatnonzero(run_length == 1)
+sizes = np.diff(np.r_[starts, len(df)])
+
+# Create a summary of continuous hourly segments
+segments = df.iloc[starts][key].rename(
+    columns={'timestamp': 'start'}
+).reset_index(drop=True)
+
+segments['hours'] = sizes
+segments['end'] = ts.iloc[starts + sizes - 1].to_numpy()
+
+# Verify hourly continuity within each segment
+assert (segments['end'] - segments['start']).eq(
+    pd.to_timedelta(sizes - 1, unit='h')
+).all()
+
+# Calculate missing hours between consecutive segments
+segments['gap_before_hours'] = (
+    segments['start']
+    - segments.groupby(pair, observed=True)['end'].shift()
+) / pd.Timedelta(hours=1) - 1
+
+# Display temporal continuity summary
+print('Building-meter series:', (~same_pair).sum())
+print('Temporal gaps:', segments['gap_before_hours'].count())
+print('Missing internal hours:', int(segments['gap_before_hours'].sum()))
+print('Continuous segments:', len(segments))
+print('Shortest segment:', sizes.min(), 'hours')
+print('Longest segment:', sizes.max(), 'hours')
+
+
+# Evaluate sequence coverage for different window lengths
+coverage = []
+
+for length in [12, 24, 48, 72, 168]:
+
+    eligible = run_length >= length
+
+    valid_sequences = eligible.sum()
+    excluded_endpoints = (~eligible).sum()
+    short_segment_rows = sizes[sizes < length].sum()
+
+    coverage.append([
+        length,
+        (sizes >= length).sum(),
+        valid_sequences,
+        100 * valid_sequences / len(df),
+        excluded_endpoints,
+        short_segment_rows,
+        excluded_endpoints - short_segment_rows,
+        df.loc[eligible, 'is_synthetic_row'].sum()
+    ])
+
+# Create and display the sequence coverage summary
+coverage = pd.DataFrame(coverage, columns=[
+    'Hours',
+    'Usable segments',
+    'Valid sequences',
+    'Coverage (%)',
+    'Excluded endpoints',
+    'Rows in short segments',
+    'Context-only rows',
+    'Eligible with inserted weather'
+])
+
+display(coverage.round(2))
+
+# Export the continuous hourly segments
+segments.to_csv(out_dir / 'hourly_segments.csv', index=False)
+
+coverage.to_csv(out_dir / 'coverage.csv', index=False)
+OUT 43 Building-meter series: 959
+Temporal gaps: 8381
+Missing internal hours: 178115
+Continuous segments: 9340
+Shortest segment: 1 hours
+Longest segment: 8784 hours
+
+OUT 43    Hours  Usable segments  Valid sequences  Coverage (%)  Excluded endpoints  \
+0     12             6248          8085246         99.02               80258   
+1     24             4641          8015535         98.16              149969   
+2     48             4225          7909518         96.87              255986   
+3     72             4067          7809642         95.64              355862   
+4    168             3574          7443269         91.16              722235   
+
+   Rows in short segments  Context-only rows  Eligible with inserted weather  
+0                   11530              68728                           39251  
+1                   43226             106743                           38664  
+2                   57411             198575                           37143  
+3                   67105             288757                           35849  
+4                  125377             596858                           28405  
+CELL 44 Across 9,340 continuous segments, coverage fell from 99.02% for 12 hours to 96.87% for 48 hours and 91.16% for a week. At 24 hours, 43,226 observations belonged to short segments and 106,743 provided context only. Longer windows exclude more observations near gaps, so comparisons across lengths use the common 48-hour pool.
+CELL 45 ### 6.3 Loading a batch
+
+The dataset stores hourly features once and assembles overlapping windows as needed. Original row positions keep the features, target and building code aligned.
+CELL 46 # Store transformed hourly features, building IDs and targets
+class HourlyData:
+
+    def __init__(self, buildings, width):
+
+        self.buildings = buildings
+
+        # Allocate tensors in RAM using the original dataframe positions
+        self.x = torch.zeros((len(df), width), dtype=torch.float32)
+        self.ids = torch.zeros(len(df), dtype=torch.long)
+        self.y = torch.zeros(len(df), dtype=torch.float32)
+
+    def add(self, start, stop, matrix):
+
+        # Identify observations belonging to the selected period
+        rows = period(start, stop)
+        idx = np.flatnonzero(rows)
+
+        assert len(idx) == len(matrix)
+
+        # Convert building IDs into embedding indices
+        codes = self.buildings.get_indexer(df.loc[rows, 'building_id']) + 1
+
+        # Store transformed features and building indices
+        self.x[idx] = torch.as_tensor(matrix, dtype=torch.float32)
+        self.ids[idx] = torch.as_tensor(codes, dtype=torch.long)
+
+        # Store logarithmic targets for genuine meter readings
+        verified = np.flatnonzero(rows & measured)
+        self.y[verified] = torch.as_tensor(target_log(verified))
+
+
+# Generate LSTM sequences dynamically
+class Windows(Dataset):
+
+    def __init__(self, data, ends, length):
+
+        self.data = data
+        self.ends = ends
+        self.length = length
+
+        # Verify that every endpoint has sufficient consecutive context
+        assert (run_length[ends] >= length).all()
+
+    def __len__(self):
+        return len(self.ends)
+
+    def __getitem__(self, index):
+
+        # Identify the start and end of the sequence
+        last = int(self.ends[index])
+        start = last - self.length + 1
+
+        # Retrieve input features, building ID and logarithmic target
+        x = self.data.x[start:last + 1]
+        building = self.data.ids[last]
+        y = self.data.y[last]
+
+        return x, building, y
+
+
+# Create a DataLoader for batching and optional shuffling
+def loader(data, ends, config, shuffle=False):
+
+    windows = Windows(data, ends, config['length'])
+
+    return DataLoader(
+        windows,
+        batch_size=config['batch'],
+        shuffle=shuffle,
+        num_workers=0
+    )
+
+
+# Store the transformed training and validation observations
+data = HourlyData(buildings, len(names))
+
+data.add(hours[0], boundary, x_train)
+data.add(boundary, stop, x_valid)
+
+# Release temporary feature matrices
+del x_train, x_valid
+
+
+# Define the initial LSTM configuration
+baseline = {
+    'length': 24,
+    'hidden': 64,
+    'layers': 1,
+    'dense': 32,
+    'embedding': 16,
+    'dropout': 0.1,
+    'lr': 0.001,
+    'batch': 256,
+    'decay': 1e-5
+}
+
+
+# Select representative validation endpoints
+check_ends = endpoints(boundary, stop, common_length, limit=512)
+
+# Retrieve one validation batch
+xb, ib, yb = next(iter(loader(data, check_ends, baseline)))
+
+# Verify tensor dimensions
+print('Input features:', xb.shape)
+print('Building IDs:', ib.shape)
+print('Target values:', yb.shape)
+
+# Display the first hourly feature vector
+print('First feature vector:', xb[0, 0].numpy().round(2))
+
+# Display feature tensor memory consumption
+print('Feature buffer (GiB):', round(data.x.numel() * 4 / 2**30, 2))
+OUT 46 Input features: torch.Size([256, 24, 39])
+Building IDs: torch.Size([256])
+Target values: torch.Size([256])
+First feature vector: [ 2.    1.82  0.6   0.36 -0.19  1.    0.    0.    0.    0.    0.    0.
+  0.    0.    0.    0.    0.    0.    0.    0.    1.    0.    0.    0.
+ -1.   -0.    0.43 -0.9  -0.43 -0.9   0.17 -0.98  0.    1.    0.    0.
+  0.    0.    0.  ]
+Feature buffer (GiB): 1.19
+
+CELL 47 ## 7. Many-to-one regression
+
+The final LSTM hidden state summarizes the hourly sequence. A learned building vector captures differences between known buildings. The regression head combines both inputs, applies ReLU and dropout, and returns one positive log prediction through Softplus. Unseen buildings use embedding index zero.
+CELL 48 # Define a many-to-one LSTM regression model
+class EnergyLSTM(nn.Module):
+
+    def __init__(self, width, n_buildings, config):
+        super().__init__()
+
+        # LSTM layer for learning temporal relationships
+        self.memory = nn.LSTM(
+            input_size=width,
+            hidden_size=config['hidden'],
+            num_layers=config['layers'],
+            batch_first=True
+        )
+
+        # Learn building-specific representations
+        self.identity = nn.Embedding(
+            num_embeddings=n_buildings + 1,
+            embedding_dim=config['embedding'],
+            padding_idx=0
+        )
+
+        # Fully connected regression layers
+        self.head = nn.Sequential(
+            nn.Linear(
+                config['hidden'] + config['embedding'],
+                config['dense']
+            ),
+            nn.ReLU(),
+            nn.Dropout(config['dropout']),
+            nn.Linear(config['dense'], 1),
+            nn.Softplus()
+        )
+
+    def forward(self, x, ids):
+
+        # Obtain the final LSTM hidden state
+        _, (hidden, _) = self.memory(x)
+
+        # Obtain building embeddings
+        building = self.identity(ids)
+
+        # Combine temporal and building information
+        combined = torch.cat([hidden[-1], building], dim=1)
+
+        # Predict logarithmic meter readings
+        return self.head(combined).squeeze(-1)
+
+
+# Initialize the baseline LSTM model for verification
+example = EnergyLSTM(
+    len(names),
+    len(buildings),
+    baseline
+).to(device)
+
+# Verify the model using one batch without gradient calculation
+example.eval()
+
+with torch.no_grad():
+    prediction = example(xb.to(device), ib.to(device))
+
+# Verify prediction dimensions and validity
+assert prediction.shape == yb.shape
+assert torch.isfinite(prediction).all()
+assert (prediction >= 0).all()
+
+# Display model architecture and output dimensions
+print(example)
+print('Input shape:', xb.shape)
+print('Prediction shape:', prediction.shape)
+print('Device:', device)
+
+# Calculate the number of trainable parameters
+print('Trainable parameters:', sum(
+    p.numel() for p in example.parameters() if p.requires_grad
+))
+
+# Release the verification model
+del example, prediction
+OUT 48 EnergyLSTM(
+  (memory): LSTM(39, 64, batch_first=True)
+  (identity): Embedding(546, 16, padding_idx=0)
+  (head): Sequential(
+    (0): Linear(in_features=80, out_features=32, bias=True)
+    (1): ReLU()
+    (2): Dropout(p=0.1, inplace=False)
+    (3): Linear(in_features=32, out_features=1, bias=True)
+    (4): Softplus(beta=1.0, threshold=20.0)
+  )
+)
+Input shape: torch.Size([256, 24, 39])
+Prediction shape: torch.Size([256])
+Device: cuda
+Trainable parameters: 38241
+
+CELL 49 The baseline maps 24 hours of 39 features to one estimate per sequence. It has one recurrent layer with 64 hidden units and 38,241 trainable parameters. The 1.19 GiB feature buffer is shared across overlapping windows.
+CELL 50 ## 8. Baseline experiment
+
+### 8.1 Training and early stopping
+
+AdamW updates the model using log-scale mean squared error. Gradient clipping limits large updates. During validation, the model restores the weights from the lowest RMSLE epoch. The final development fit uses a fixed epoch count without monitoring the holdout.
+CELL 51 from copy import deepcopy
+from time import perf_counter
+from sklearn.metrics import root_mean_squared_log_error
+
+
+# Generate predictions on the logarithmic scale
+@torch.no_grad()
+def predict_log(model, data, ends, config):
+
+    model.eval()
+    predictions = []
+
+    for x, ids, y in loader(data, ends, config):
+
+        x = x.to(device)
+        ids = ids.to(device)
+
+        predictions.append(model(x, ids).cpu())
+
+    return torch.cat(predictions).numpy()
+
+
+# Convert logarithmic predictions to the original scale
+def inverse(log_values):
+
+    return np.expm1(log_values.astype(np.float64)).clip(min=0)
+
+
+# Train the LSTM model
+def train_model(data, config, train_ends, val_ends=None,
+                epochs=20, patience=3, trial=None):
+
+    torch.manual_seed(SEED)
+    start = perf_counter()
+
+    # Initialize the model
+    model = EnergyLSTM(
+        data.x.shape[1],
+        len(data.buildings),
+        config
+    ).to(device)
+
+    # Define the optimizer and loss function
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=config['lr'],
+        weight_decay=config['decay']
+    )
+
+    loss_fn = nn.MSELoss()
+
+    # Initialize training history and early stopping
+    history = []
+    best = np.inf
+    best_epoch = 0
+
+    if val_ends is not None:
+        truth = data.y[val_ends].cpu().numpy()
+
+    # Training loop
+    for epoch in range(1, epochs + 1):
+
+        model.train()
+        total = torch.zeros((), device=device)
+
+        for x, ids, y in loader(data, train_ends, config, shuffle=True):
+
+            # Transfer the batch to the selected device
+            x = x.to(device)
+            ids = ids.to(device)
+            y = y.to(device)
+
+            # Forward propagation
+            optimizer.zero_grad()
+            prediction = model(x, ids)
+
+            # Calculate the loss and perform backpropagation
+            loss = loss_fn(prediction, y)
+            loss.backward()
+
+            # Apply gradient clipping and update weights
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+
+            # Accumulate the batch loss
+            total += loss.detach() * len(y)
+
+        # Calculate the average training loss
+        train_mse = total.item() / len(train_ends)
+
+        record = {
+            'epoch': epoch,
+            'train_mse': train_mse
+        }
+
+        # Evaluate the validation dataset
+        if val_ends is not None:
+
+            estimate = predict_log(model, data, val_ends, config)
+
+            val_mse = np.mean((truth - estimate) ** 2, dtype=np.float64)
+            val_rmsle = np.sqrt(val_mse)
+
+            record.update({
+                'val_mse': val_mse,
+                'val_rmsle': val_rmsle
+            })
+
+            # Save the best-performing model weights
+            if val_rmsle < best:
+
+                best = val_rmsle
+                best_epoch = epoch
+                weights = deepcopy(model.state_dict())
+
+            # Report validation performance to Optuna
+            if trial is not None:
+
+                trial.report(val_rmsle, epoch)
+
+                if trial.should_prune():
+                    raise optuna.TrialPruned()
+
+        # Record epoch results and cumulative training time
+        record['seconds'] = perf_counter() - start
+        history.append(record)
+
+        # Stop training if validation performance stops improving
+        if val_ends is not None and epoch - best_epoch >= patience:
+
+            print(f'Early stopping at epoch {epoch}')
+            break
+
+    # Restore the best-performing model weights
+    if val_ends is not None:
+        model.load_state_dict(weights)
+
+    return model, pd.DataFrame(history)
+
+
+# Evaluate RMSLE using the original meter reading scale
+def score_model(model, data, ends, config):
+
+    predictions = inverse(predict_log(model, data, ends, config))
+    actual = df.loc[ends, 'meter_reading'].to_numpy()
+
+    return {
+        'RMSLE': root_mean_squared_log_error(actual, predictions)
+    }
+CELL 52 ### 8.2 Reproducible pilot
+
+The pilot draws 98,304 training and 32,768 validation endpoints after splitting. Requiring 48 consecutive hours gives all three candidate lengths the same eligible pool. Uniform sampling gives frequently observed series more opportunities to appear.
+CELL 53 # Define sample sizes for the initial training experiment
+pilot_train = 98_304
+pilot_valid = 32_768
+
+# Sample valid training and validation sequence endpoints
+train_ends = endpoints(hours[0], boundary, common_length, pilot_train)
+valid_ends = endpoints(boundary, stop, common_length, pilot_valid)
+
+# Calculate the total number of eligible endpoints
+total_train = len(endpoints(hours[0], boundary, common_length))
+total_valid = len(endpoints(boundary, stop, common_length))
+
+# Display the pilot dataset coverage
+print(f'Training sequences: {len(train_ends):,} / {total_train:,}')
+print(f'Validation sequences: {len(valid_ends):,} / {total_valid:,}')
+
+print(f'Training sample: {100 * len(train_ends) / total_train:.2f}%')
+print(f'Validation sample: {100 * len(valid_ends) / total_valid:.2f}%')
+
+# Summarize the buildings and meter types included in the training sample
+print('Number of buildings:', df.loc[train_ends, 'building_id'].nunique())
+
+display(
+    df.loc[train_ends, 'meter']
+    .value_counts(normalize=True)
+    .mul(100)
+    .round(2)
+)
+
+# Train the baseline LSTM model
+base_model, base_history = train_model(
+    data, baseline, train_ends, valid_ends
+)
+
+# Evaluate the trained model using RMSLE
+base_scores = score_model(base_model, data, valid_ends, baseline)
+
+# Verify that the best-performing model weights were restored
+assert np.isclose(
+    base_scores['RMSLE'],
+    base_history['val_rmsle'].min()
+)
+
+# Display baseline performance and training history
+print(f"Baseline validation RMSLE: {base_scores['RMSLE']:.4f}")
+
+display(base_history.round(4))
+OUT 53 Training sequences: 98,304 / 3,555,687
+Validation sequences: 32,768 / 998,400
+Training sample: 2.76%
+Validation sample: 3.28%
+Number of buildings: 544
+
+OUT 53 meter
+0    56.81
+1    22.06
+2    13.60
+3     7.53
+Name: proportion, dtype: float64
+OUT 53 Early stopping at epoch 9
+
+OUT 53 Baseline validation RMSLE: 1.2894
+
+OUT 53    epoch  train_mse  val_mse  val_rmsle  seconds
+0      1     4.1852   2.7525     1.6591   3.2936
+1      2     2.0110   2.1534     1.4674   4.8225
+2      3     1.5642   2.1636     1.4709   6.3116
+3      4     1.3446   1.8024     1.3425   7.8394
+4      5     1.2044   1.8585     1.3633   9.4049
+5      6     1.1025   1.6626     1.2894  10.9421
+6      7     1.0224   1.7358     1.3175  12.4711
+7      8     0.9834   1.9141     1.3835  13.9706
+8      9     0.9422   1.6750     1.2942  15.4812
+CELL 54 The pilot includes 544 buildings but only 2.76% of eligible training endpoints. Its coverage across buildings is broad, although rare operating conditions may have few examples.
+CELL 55 ### 8.3 Convergence
+
+The dashed line marks the epoch selected by validation RMSLE. The full-fold time estimate assumes that training cost scales linearly with sequence count.
+CELL 56 # Visualize model convergence and validation performance
+def plot_history(history):
+
+    # Identify the best-performing epoch
+    best_epoch = history.loc[history['val_rmsle'].idxmin(), 'epoch']
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+
+    # Plot training and validation losses
+    history.plot(
+        x='epoch', y=['train_mse', 'val_mse'],
+        marker='o', ax=axes[0]
+    )
+
+    axes[0].set_title('Training and Validation Loss')
+    axes[0].set_ylabel('MSE (Log Scale)')
+    axes[0].set_xlabel('Epoch')
+
+    # Plot validation RMSLE
+    history.plot(
+        x='epoch', y='val_rmsle',
+        color='#008675', marker='o', ax=axes[1]
+    )
+
+    axes[1].set_title('Validation Performance')
+    axes[1].set_ylabel('RMSLE')
+    axes[1].set_xlabel('Epoch')
+
+    # Indicate the best-performing epoch
+    for ax in axes:
+        ax.axvline(best_epoch, color='gray', linestyle='--')
+        ax.grid(alpha=0.3)
+
+    plt.tight_layout()
+    plt.savefig(fig_dir / 'baseline.png', dpi=150, bbox_inches='tight')
+    plt.show()
+
+
+# Plot baseline model convergence
+plot_history(base_history)
+
+# Retrieve the best epoch and total training duration
+best_epoch = base_history.loc[base_history['val_rmsle'].idxmin(), 'epoch']
+elapsed = base_history['seconds'].iloc[-1]
+
+# Calculate the number of eligible baseline training sequences
+full_train = len(endpoints(hours[0], boundary, baseline['length']))
+
+# Estimate the computational time for a full training epoch
+avg_epoch_time = elapsed / len(base_history)
+estimated_epoch_time = avg_epoch_time * full_train / len(train_ends)
+
+# Display training performance and computational time
+print(f'Best epoch: {best_epoch}')
+print(f'Best validation RMSLE: {base_history["val_rmsle"].min():.4f}')
+print(f'Total elapsed time: {elapsed:.2f} seconds')
+print(f'Average epoch time: {avg_epoch_time:.2f} seconds')
+print(f'Estimated full-fold epoch time: {estimated_epoch_time / 60:.2f} minutes')
+OUT 56 <Figure size 1200x400 with 2 Axes>
+OUT 56 Best epoch: 6
+Best validation RMSLE: 1.2894
+Total elapsed time: 15.48 seconds
+Average epoch time: 1.72 seconds
+Estimated full-fold epoch time: 1.06 minutes
+
+CELL 57 Validation RMSLE fell from 1.6591 to 1.2894 by epoch 6. Training loss continued to fall through epoch 9 without a better validation score. Restoring epoch 6 avoided selecting the lowest training loss. The pilot took 15.48 seconds on the GPU.
+CELL 58 ## 9. Optuna search
+
+### 9.1 Budget and objective
+
+Optuna minimizes validation RMSLE across ten trials of up to eight epochs each. The seeded TPE sampler proposes settings and the median pruner can stop trials early. The pilot and search share validation observations, so the best trial needs further evaluation.
+CELL 59 # %pip install optuna
+CELL 60 import optuna
+
+
+# Define the objective function for hyperparameter optimization
+def objective(trial):
+
+    # Suggest an LSTM hyperparameter configuration
+    config = {
+        'length': trial.suggest_categorical('length', lengths),
+        'hidden': trial.suggest_categorical('hidden', [32, 64, 128]),
+        'layers': trial.suggest_int('layers', 1, 2),
+        'dense': trial.suggest_categorical('dense', [32, 64, 128]),
+        'embedding': trial.suggest_categorical('embedding', [8, 16, 32]),
+        'dropout': trial.suggest_float('dropout', 0.0, 0.3),
+        'lr': trial.suggest_float('lr', 1e-4, 3e-3, log=True),
+        'batch': trial.suggest_categorical('batch', [256, 512, 1024]),
+        'decay': trial.suggest_float('decay', 1e-6, 1e-3, log=True)
+    }
+
+    # Train and validate the suggested configuration
+    _, history = train_model(
+        data, config, train_ends, valid_ends,
+        epochs=8,
+        trial=trial
+    )
+
+    # Record the best-performing epoch
+    best_epoch = history.loc[history['val_rmsle'].idxmin(), 'epoch']
+    trial.set_user_attr('best_epoch', int(best_epoch))
+
+    # Minimize validation RMSLE
+    return history['val_rmsle'].min()
+
+
+# Define the Optuna sampler and pruner
+sampler = optuna.samplers.TPESampler(
+    seed=SEED,
+    n_startup_trials=4
+)
+
+pruner = optuna.pruners.MedianPruner(
+    n_startup_trials=3,
+    n_warmup_steps=3
+)
+
+# Initialize the hyperparameter optimization study
+study = optuna.create_study(
+    direction='minimize',
+    sampler=sampler,
+    pruner=pruner
+)
+
+# Perform hyperparameter optimization
+t0 = perf_counter()
+
+study.optimize(objective, n_trials=10)
+
+search_seconds = perf_counter() - t0
+
+# Extract the best hyperparameters and trial results
+tuned = study.best_params
+trials = study.trials_dataframe()
+
+# Display optimization results
+print(f'Search duration: {search_seconds:.2f} seconds')
+print(f'Best validation RMSLE: {study.best_value:.4f}')
+
+print('\nBest hyperparameters:')
+display(pd.Series(tuned, name='Value'))
+
+print('\nTrial status:')
+display(trials['state'].value_counts())
+
+# Display the complete optimization results
+display(trials.drop(columns=['datetime_start', 'datetime_complete']))
+
+# Export optimization results
+trials.to_csv(out_dir / 'trials.csv', index=False)
+
+pd.DataFrame([tuned]).to_csv(out_dir / 'optuna_best_params.csv', index=False)
+OUT 60 [32m[I 2026-12-22 16:56:05,430][0m A new study created in memory with name: no-name-20a73b2a-79c2-4155-8480-1adcb71d4bbf[0m
+
+OUT 60 [32m[I 2026-12-22 16:56:14,126][0m Trial 0 finished with value: 1.7201318890226112 and parameters: {'length': 24, 'hidden': 32, 'layers': 1, 'dense': 32, 'embedding': 16, 'dropout': 0.06370173320348284, 'lr': 0.00018559980846490597, 'batch': 1024, 'decay': 1.9762189340280066e-05}. Best is trial 0 with value: 1.7201318890226112.[0m
+
+OUT 60 [32m[I 2026-12-22 16:56:28,263][0m Trial 1 finished with value: 1.1974726310621915 and parameters: {'length': 24, 'hidden': 128, 'layers': 2, 'dense': 128, 'embedding': 16, 'dropout': 0.019515477895583853, 'lr': 0.00252126790477792, 'batch': 256, 'decay': 1.9634341572933354e-06}. Best is trial 1 with value: 1.1974726310621915.[0m
+
+OUT 60 [32m[I 2026-12-22 16:56:36,785][0m Trial 2 finished with value: 1.320242930317635 and parameters: {'length': 12, 'hidden': 128, 'layers': 1, 'dense': 32, 'embedding': 32, 'dropout': 0.23253984700833435, 'lr': 0.002442046084491142, 'batch': 1024, 'decay': 1.8427970406864558e-06}. Best is trial 1 with value: 1.1974726310621915.[0m
+
+OUT 60 [32m[I 2026-12-22 16:56:41,457][0m Trial 3 pruned. [0m
+
+OUT 60 [32m[I 2026-12-22 16:56:55,475][0m Trial 4 finished with value: 1.2382305771321238 and parameters: {'length': 24, 'hidden': 128, 'layers': 2, 'dense': 128, 'embedding': 16, 'dropout': 0.02417510617204304, 'lr': 0.0010483712204293273, 'batch': 256, 'decay': 6.9355602365374995e-06}. Best is trial 1 with value: 1.1974726310621915.[0m
+
+OUT 60 [32m[I 2026-12-22 16:57:08,885][0m Trial 5 finished with value: 1.2731210619088738 and parameters: {'length': 24, 'hidden': 128, 'layers': 2, 'dense': 128, 'embedding': 16, 'dropout': 0.22097222559363613, 'lr': 0.0026928092052218165, 'batch': 512, 'decay': 1.3581010674909284e-05}. Best is trial 1 with value: 1.1974726310621915.[0m
+
+OUT 60 [32m[I 2026-12-22 16:57:13,731][0m Trial 6 pruned. [0m
+
+OUT 60 [32m[I 2026-12-22 16:57:19,045][0m Trial 7 pruned. [0m
+
+OUT 60 [32m[I 2026-12-22 16:57:27,121][0m Trial 8 pruned. [0m
+
+OUT 60 [32m[I 2026-12-22 16:57:38,307][0m Trial 9 finished with value: 1.2040589227112355 and parameters: {'length': 24, 'hidden': 128, 'layers': 1, 'dense': 64, 'embedding': 16, 'dropout': 0.11752618632542824, 'lr': 0.0028844217718255135, 'batch': 256, 'decay': 1.4431399543233406e-05}. Best is trial 1 with value: 1.1974726310621915.[0m
+
+OUT 60 Early stopping at epoch 7
+Search duration: 92.88 seconds
+Best validation RMSLE: 1.1975
+
+Best hyperparameters:
+
+OUT 60 length        24.000000
+hidden       128.000000
+layers         2.000000
+dense        128.000000
+embedding     16.000000
+dropout        0.019515
+lr             0.002521
+batch        256.000000
+decay          0.000002
+Name: Value, dtype: float64
+OUT 60 
+Trial status:
+
+OUT 60 state
+COMPLETE    6
+PRUNED      4
+Name: count, dtype: int64
+OUT 60    number     value               duration  params_batch  params_decay  \
+0       0  1.720132 0 days 00:00:08.695301          1024      0.000020   
+1       1  1.197473 0 days 00:00:14.136862           256      0.000002   
+2       2  1.320243 0 days 00:00:08.520890          1024      0.000002   
+3       3  1.702071 0 days 00:00:04.671336           512      0.000154   
+4       4  1.238231 0 days 00:00:14.018098           256      0.000007   
+5       5  1.273121 0 days 00:00:13.408789           512      0.000014   
+6       6  1.636330 0 days 00:00:04.845881           256      0.000382   
+7       7  1.646225 0 days 00:00:05.313251           256      0.000012   
+8       8  1.451482 0 days 00:00:08.075102           256      0.000127   
+9       9  1.204059 0 days 00:00:11.186045           256      0.000014   
+
+   params_dense  params_dropout  params_embedding  params_hidden  \
+0            32        0.063702                16             32   
+1           128        0.019515                16            128   
+2            32        0.232540                32            128   
+3            64        0.231673                32            128   
+4           128        0.024175                16            128   
+5           128        0.220972                16            128   
+6           128        0.033127                16             64   
+7           128        0.258682                 8            128   
+8           128        0.131603                16            128   
+9            64        0.117526                16            128   
+
+   params_layers  params_length  params_lr  user_attrs_best_epoch  \
+0              1             24   0.000186                    8.0   
+1              2             24   0.002521                    6.0   
+2              1             12   0.002442                    8.0   
+3              1             48   0.000197                    NaN   
+4              2             24   0.001048                    6.0   
+5              2             24   0.002693                    7.0   
+6              2             24   0.000181                    NaN   
+7              2             24   0.000105                    NaN   
+8              2             48   0.000760                    NaN   
+9              1             24   0.002884                    4.0   
+
+                  system_attrs_tpe:relative_params:0     state  
+0                                                NaN  COMPLETE  
+1                                                NaN  COMPLETE  
+2                                                NaN  COMPLETE  
+3                                                NaN    PRUNED  
+4  {"batch": 256, "decay": 6.9355602365374995e-06...  COMPLETE  
+5  {"batch": 512, "decay": 1.3581010674909284e-05...  COMPLETE  
+6  {"batch": 256, "decay": 0.00038151722638364414...    PRUNED  
+7  {"batch": 256, "decay": 1.195769745040795e-05,...    PRUNED  
+8  {"batch": 256, "decay": 0.00012742392595502486...    PRUNED  
+9  {"batch": 256, "decay": 1.4431399543233406e-05...  COMPLETE  
+CELL 61 ### 9.2 Trial history and exploratory importance
+
+The running minimum includes completed trials only. Each pruned point shows its last reported value. With ten trials, importance estimates are sensitive to the configurations sampled.
+CELL 62 # Select completed optimization trials
+completed = trials[trials['state'] == 'COMPLETE']
+
+# Create optimization history and importance plots
+fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+
+# Visualize completed and pruned trial scores
+sns.scatterplot(
+    data=trials,
+    x='number',
+    y='value',
+    hue='state',
+    s=80,
+    ax=axes[0]
+)
+
+# Display the best completed trial score over time
+axes[0].step(
+    completed['number'],
+    completed['value'].cummin(),
+    where='post',
+    color='#173d55',
+    label='Best RMSLE'
+)
+
+axes[0].set_title('Optuna Optimization History')
+axes[0].set_xlabel('Trial')
+axes[0].set_ylabel('Validation RMSLE')
+axes[0].legend()
+axes[0].grid(alpha=0.3)
+
+# Estimate hyperparameter importance
+if len(completed) >= 3 and completed['value'].nunique() > 1:
+
+    evaluator = optuna.importance.FanovaImportanceEvaluator(seed=SEED)
+
+    importance = optuna.importance.get_param_importances(
+        study,
+        evaluator=evaluator
+    )
+
+    pd.Series(importance).sort_values().plot(
+        kind='barh',
+        color='#148579',
+        ax=axes[1]
+    )
+
+    axes[1].set_title('Exploratory Hyperparameter Importance')
+    axes[1].set_xlabel('Estimated Importance')
+
+else:
+    axes[1].text(0.5, 0.5, 'Insufficient completed trials',
+                 ha='center', va='center')
+
+plt.tight_layout()
+plt.savefig(fig_dir / 'optuna.png', dpi=150, bbox_inches='tight')
+plt.show()
+OUT 62 <Figure size 1200x400 with 2 Axes>
+CELL 63 Trial 1 achieved the lowest sampled RMSLE (1.1975) in a 92.88-second search. Six trials finished and four were pruned. Hidden size ranked highest in the importance plot, but both 48-hour trials were pruned. The low importance assigned to length cannot establish that longer histories have little value.
+CELL 64 ## 10. Expanding-window comparison
+
+### 10.1 Baseline and tuned models
+
+Each fold fits a fresh preprocessing pipeline. Both models train on the same sampled endpoints for up to 20 epochs with patience of three. The stopping sample is part of the validation period scored in full, and the first fold also informed tuning. These scores support selection but are not independent estimates of future performance.
+CELL 65 from sklearn.base import clone
+
+# Define the model configurations to compare
+configs = {
+    'Baseline': baseline,
+    'Optuna': tuned
+}
+
+
+# Prepare the features for an individual chronological fold
+def prepare_fold(boundary, stop):
+
+    # Select chronological training and validation observations
+    train_mask = period(hours[0], boundary)
+    val_mask = period(boundary, stop)
+
+    # Initialize an independent preprocessing pipeline
+    fitted = clone(preprocessor)
+
+    # Fit and transform the training features
+    x = fitted.fit_transform(
+        df.loc[train_mask, inputs + ['timestamp']]
+    ).astype(np.float32, copy=False)
+
+    # Identify the buildings observed during training
+    ids = pd.Index(
+        df.loc[train_mask, 'building_id'].unique()
+    ).sort_values()
+
+    # Store transformed training observations
+    panel = HourlyData(ids, x.shape[1])
+    panel.add(hours[0], boundary, x)
+
+    del x
+
+    # Transform and store validation observations
+    x = fitted.transform(
+        df.loc[val_mask, inputs + ['timestamp']]
+    ).astype(np.float32, copy=False)
+
+    panel.add(boundary, stop, x)
+
+    return panel
+
+
+# Release the previous pilot model and feature buffer
+del data, base_model
+
+# Store cross-validation results
+fold_results = []
+
+# Evaluate both model configurations across chronological folds
+for number, (boundary, stop) in enumerate(folds, start=1):
+
+    print(f'\nFold {number}')
+
+    # Prepare the fold-specific features
+    started = perf_counter()
+    panel = prepare_fold(boundary, stop)
+    prep_seconds = perf_counter() - started
+
+    # Select identical endpoints for both model configurations
+    train_ids = endpoints(
+        hours[0], boundary, common_length, pilot_train
+    )
+
+    val_ids = endpoints(
+        boundary, stop, common_length, pilot_valid
+    )
+
+    # Select all eligible validation endpoints
+    all_ids = endpoints(boundary, stop, common_length)
+
+    results = []
+
+    # Train and evaluate each model configuration
+    for label, config in configs.items():
+
+        print(f'Training {label} model...')
+
+        started = perf_counter()
+
+        model, history = train_model(
+            panel, config, train_ids, val_ids,
+            epochs=20, patience=3
+        )
+
+        # Evaluate the model on the complete validation period
+        scores = score_model(model, panel, all_ids, config)
+
+        # Identify the best-performing epoch
+        best_epoch = history.loc[
+            history['val_rmsle'].idxmin(), 'epoch'
+        ]
+
+        # Record model performance and computational time
+        results.append({
+            'model': label,
+            'fold': number,
+            'train': len(train_ids),
+            'validation': len(all_ids),
+            'best_epoch': int(best_epoch),
+            'epochs': len(history),
+            'pilot_RMSLE': history['val_rmsle'].min(),
+            'RMSLE': scores['RMSLE'],
+            'fit_seconds': history['seconds'].iloc[-1],
+            'total_seconds': perf_counter() - started,
+            'shared_prep_seconds': prep_seconds
+        })
+
+        # Export training history
+        history.to_csv(
+            out_dir / f'fold_{number}_{label}.csv', index=False
+        )
+
+        del model
+
+    # Display individual fold results
+    result = pd.DataFrame(results)
+    fold_results.append(result)
+
+    display(result.round(4))
+
+    # Release the fold-specific feature buffer
+    del panel
+
+# Combine and display all cross-validation results
+cv = pd.concat(fold_results, ignore_index=True)
+
+display(cv.round(4))
+
+# Export cross-validation results
+cv.to_csv(out_dir / 'cross_validation.csv', index=False)
+OUT 65 
+Fold 1
+
+OUT 65 Training Baseline model...
+
+OUT 65 Early stopping at epoch 9
+
+OUT 65 Training Optuna model...
+
+OUT 65 Early stopping at epoch 9
+
+OUT 65       model  fold  train  validation  best_epoch  epochs  pilot_RMSLE   RMSLE  \
+0  Baseline     1  98304      998400           6       9       1.2894  1.2673   
+1    Optuna     1  98304      998400           6       9       1.1975  1.1787   
+
+   fit_seconds  total_seconds  shared_prep_seconds  
+0      15.3485        23.9801               2.9249  
+1      16.5877        27.6359               2.9249  
+OUT 65 
+Fold 2
+
+OUT 65 Training Baseline model...
+
+OUT 65 Early stopping at epoch 18
+
+OUT 65 Training Optuna model...
+
+OUT 65 Early stopping at epoch 13
+
+OUT 65       model  fold  train  validation  best_epoch  epochs  pilot_RMSLE   RMSLE  \
+0  Baseline     2  98304     1006231          15      18       1.0835  1.0920   
+1    Optuna     2  98304     1006231          10      13       1.0462  1.0538   
+
+   fit_seconds  total_seconds  shared_prep_seconds  
+0      28.6671        36.7022               3.4558  
+1      22.8133        33.8873               3.4558  
+OUT 65 
+Fold 3
+
+OUT 65 Training Baseline model...
+
+OUT 65 Early stopping at epoch 17
+
+OUT 65 Training Optuna model...
+
+OUT 65 Early stopping at epoch 9
+
+OUT 65       model  fold  train  validation  best_epoch  epochs  pilot_RMSLE   RMSLE  \
+0  Baseline     3  98304      994382          14      17       1.2578  1.2660   
+1    Optuna     3  98304      994382           6       9       1.2591  1.2544   
+
+   fit_seconds  total_seconds  shared_prep_seconds  
+0      26.0030        33.8430               4.0103  
+1      15.8241        26.5798               4.0103  
+OUT 65       model  fold  train  validation  best_epoch  epochs  pilot_RMSLE   RMSLE  \
+0  Baseline     1  98304      998400           6       9       1.2894  1.2673   
+1    Optuna     1  98304      998400           6       9       1.1975  1.1787   
+2  Baseline     2  98304     1006231          15      18       1.0835  1.0920   
+3    Optuna     2  98304     1006231          10      13       1.0462  1.0538   
+4  Baseline     3  98304      994382          14      17       1.2578  1.2660   
+5    Optuna     3  98304      994382           6       9       1.2591  1.2544   
+
+   fit_seconds  total_seconds  shared_prep_seconds  
+0      15.3485        23.9801               2.9249  
+1      16.5877        27.6359               2.9249  
+2      28.6671        36.7022               3.4558  
+3      22.8133        33.8873               3.4558  
+4      26.0030        33.8430               4.0103  
+5      15.8241        26.5798               4.0103  
+CELL 66 The tuned model reduced full-period RMSLE in every fold. The largest gain was in the first period (1.2673 to 1.1787), which also supplied the tuning sample. In fold 3 the tuned model scored slightly worse on the stopping sample but better across the full period (1.2544 versus 1.2660). This illustrates how a sample can change the apparent ranking.
+CELL 67 ### 10.2 Selection before holdout evaluation
+
+We select the lower mean RMSLE across folds, giving each period equal weight. The median best epoch guides the final training budget.
+CELL 68 # Summarize cross-validation performance for each model
+comparison = cv.groupby('model').agg(
+    mean_RMSLE=('RMSLE', 'mean'),
+    std_RMSLE=('RMSLE', 'std'),
+    training_seconds=('fit_seconds', 'sum'),
+    best_epochs=('best_epoch', 'median')
+).sort_values('mean_RMSLE')
+
+display(comparison.round(4))
+
+
+# Select the model with the lowest mean validation RMSLE
+chosen = comparison['mean_RMSLE'].idxmin()
+config = configs[chosen]
+
+print('Selected model:', chosen)
+print('Mean validation RMSLE:', round(comparison.loc[chosen, 'mean_RMSLE'], 4))
+
+# Display the selected hyperparameters
+display(pd.Series(config, name='Value').to_frame())
+
+
+# Compare model performance across validation folds
+cv.pivot(
+    index='fold',
+    columns='model',
+    values='RMSLE'
+).plot(
+    kind='bar',
+    figsize=(9, 5),
+    color=['#23506b', '#168076'],
+    rot=0
+)
+
+plt.title('LSTM Cross-Validation Performance')
+plt.xlabel('Fold')
+plt.ylabel('RMSLE')
+plt.legend(title='Model')
+plt.tight_layout()
+plt.savefig(fig_dir / 'cross_validation.png', dpi=150, bbox_inches='tight')
+plt.show()
+
+comparison.to_csv(out_dir / 'model_comparison.csv', index=True)
+OUT 68           mean_RMSLE  std_RMSLE  training_seconds  best_epochs
+model                                                         
+Optuna        1.1623     0.1013           55.2251          6.0
+Baseline      1.2084     0.1008           70.0186         14.0
+OUT 68 Selected model: Optuna
+Mean validation RMSLE: 1.1623
+
+OUT 68                 Value
+length      24.000000
+hidden     128.000000
+layers       2.000000
+dense      128.000000
+embedding   16.000000
+dropout      0.019515
+lr           0.002521
+batch      256.000000
+decay        0.000002
+OUT 68 <Figure size 900x500 with 1 Axes>
+CELL 69 The tuned model reduced mean validation RMSLE from 1.2084 to 1.1623 (3.8%). The between-fold standard deviations were similar at about 0.10. Its three fits took 55.2 seconds compared with 70.0 seconds for the baseline, excluding the search, feature preparation and full-period scoring. Early stopping resulted in fewer total epochs for the tuned model.
+
+## 11. Final development fit
+
+### 11.1 Training budget
+
+The selected model uses 24 hours of inputs, two recurrent layers of 128 units, a 16-dimensional building embedding and a 128-unit dense layer. We translate the median best epoch from the sampled folds into a budget of batch updates for January through October, with a minimum of one full pass.
+CELL 70 # Select all eligible January–October training sequences
+dev_ends = endpoints(hours[0], cut, config['length'])
+
+
+# Estimate the final number of training epochs
+best_epochs = comparison.loc[chosen, 'best_epochs']
+
+steps_budget = best_epochs * np.ceil(pilot_train / config['batch'])
+steps_per_epoch = np.ceil(len(dev_ends) / config['batch'])
+
+final_epochs = max(1, round(steps_budget / steps_per_epoch))
+
+print('Development sequences:', len(dev_ends))
+print('Selected sequence length:', config['length'])
+print('Final training epochs:', final_epochs)
+
+
+# Fit the preprocessing pipeline on the full development period
+dev_mask = period(hours[0], cut)
+
+final_pipe = clone(preprocessor)
+
+dev_x = final_pipe.fit_transform(
+    df.loc[dev_mask, inputs + ['timestamp']]
+).astype(np.float32)
+
+
+# Create the building vocabulary for the embedding layer
+final_ids = pd.Index(
+    df.loc[dev_mask, 'building_id'].unique()
+).sort_values()
+
+
+# Prepare the development sequences
+final_data = HourlyData(final_ids, dev_x.shape[1])
+final_data.add(hours[0], cut, dev_x)
+
+del dev_x
+
+
+# Train the selected LSTM architecture from scratch
+final_model, final_history = train_model(
+    final_data,
+    config,
+    dev_ends,
+    epochs=final_epochs
+)
+
+display(final_history)
+OUT 70 Development sequences:
+OUT 70  6650737
+Selected sequence length: 24
+Final training epochs: 1
+
+OUT 70    epoch  train_mse    seconds
+0      1   0.631921  86.978127
+CELL 71 The final fit used 6,650,737 eligible sequences in one epoch and took 86.98 seconds on the GPU. A full pass already exceeded the batch-update budget estimated from six sampled epochs. The training MSE of 0.632 describes that pass and cannot establish convergence on unseen hours.
+CELL 72 ### 11.2 Save and reload
+
+We reload the fitted preprocessing pipeline, building vocabulary, configuration and weights. Agreement on a sample of 256 development endpoints checks that persistence preserves the transformed inputs and predictions.
+CELL 73 import json
+import joblib
+
+# Save the final model configuration and feature information
+metadata = {
+    'model': chosen,
+    'config': config,
+    'seed': SEED,
+    'epochs': final_epochs,
+    'features': final_pipe.get_feature_names_out().tolist(),
+    'input_columns': final_pipe.feature_names_in_.tolist(),
+    'building_codes': {str(b): i + 1 for i, b in enumerate(final_ids)},
+    'unknown_building': 0,
+    'target': 'log1p(meter_reading)',
+    'holdout_start': str(cut),
+    'holdout_end_exclusive': str(end),
+    'development_start': str(hours[0]),
+    'metric': 'RMSLE',
+    'training_seconds': float(final_history['seconds'].iloc[-1]),
+    'search_seconds': search_seconds,
+    'development_sequences': len(dev_ends),
+    'device': str(device),
+    'baseline': baseline
+}
+
+# Save model configuration, preprocessing pipeline and trained weights
+with open(out_dir / 'model.json', 'w') as file:
+    json.dump(metadata, file, indent=4)
+
+joblib.dump(final_pipe, out_dir / 'preprocessing.joblib')
+torch.save(final_model.state_dict(), out_dir / 'weights.pt')
+
+# Save training histories
+final_history.to_csv(out_dir / 'final_training.csv', index=False)
+base_history.to_csv(out_dir / 'baseline.csv', index=False)
+
+
+# Reload the model configuration and preprocessing pipeline
+with open(out_dir / 'model.json', 'r') as file:
+    saved = json.load(file)
+
+saved_pipe = joblib.load(out_dir / 'preprocessing.joblib')
+
+
+# Reconstruct the LSTM architecture
+restored = EnergyLSTM(
+    len(saved['features']),
+    len(saved['building_codes']),
+    saved['config']
+).to(device)
+
+# Load the trained model weights
+restored.load_state_dict(
+    torch.load(
+        out_dir / 'weights.pt',
+        map_location=device,
+        weights_only=True
+    )
+)
+
+restored.eval()
+
+
+# Verify that the reloaded model produces identical predictions
+sample_ids = dev_ends[:256]
+
+original_predictions = predict_log(
+    final_model, final_data, sample_ids, config
+)
+
+restored_predictions = predict_log(
+    restored, final_data, sample_ids, saved['config']
+)
+
+np.testing.assert_allclose(
+    original_predictions,
+    restored_predictions,
+    atol=1e-6
+)
+
+# Verify that the reloaded pipeline produces the same features
+np.testing.assert_allclose(
+    saved_pipe.transform(df.loc[sample_ids, saved['input_columns']]),
+    final_data.x[sample_ids].cpu().numpy(),
+    atol=1e-5
+)
+
+print('Model and preprocessing pipeline successfully saved and verified.')
+OUT 73 Model and preprocessing pipeline successfully saved and verified.
+
+CELL 74 The reloaded model and pipeline passed both checks. Loading the pipeline in a separate Python session requires the three custom transformation and feature-naming functions defined in Section 4.1.
+CELL 75 ## 12. Holdout evaluation
+
+### 12.1 Predictions and coverage
+
+The frozen model scores every eligible November and December endpoint at the selected sequence length. Coverage uses all observed holdout readings as the denominator. A positive residual means the model underestimated consumption.
+CELL 76 # Identify all eligible holdout sequences
+test_ends = endpoints(cut, end, config['length'])
+test_mask = period(cut, end)
+
+
+# Transform holdout features using the fitted preprocessing pipeline
+test_x = saved_pipe.transform(
+    df.loc[test_mask, saved['input_columns']]
+).astype(np.float32)
+
+# Add holdout features to the existing development data
+final_data.add(cut, end, test_x)
+
+del test_x
+
+
+# Generate predictions and convert them to the original scale
+test_predictions = inverse(
+    predict_log(restored, final_data, test_ends, config)
+)
+
+
+# Create a dataframe containing actual and predicted readings
+results = df.loc[
+    test_ends, key + ['site_id', 'meter_reading', 'is_synthetic_row']
+].copy()
+
+results['prediction'] = test_predictions
+
+# Calculate original-scale and logarithmic residuals
+results['residual'] = results['meter_reading'] - results['prediction']
+
+results['log_residual'] = (
+    np.log1p(results['meter_reading']) -
+    np.log1p(results['prediction'])
+)
+
+
+# Summarize holdout coverage
+print('Total holdout observations:', test_mask.sum())
+print('Evaluated observations:', len(results))
+print('Excluded due to insufficient history:', test_mask.sum() - len(results))
+print('Observations with inserted weather:', results['is_synthetic_row'].sum())
+
+print('Evaluation coverage (%):', round(
+    100 * len(results) / test_mask.sum(), 2
+))
+
+
+# Evaluate the final model
+holdout = {
+    'RMSLE': root_mean_squared_log_error(results['meter_reading'], results['prediction'])
+}
+
+display(pd.Series(holdout, name='LSTM Holdout').to_frame())
+display(results.head())
+
+
+# Keep all eligible LSTM predictions before matching to the tree models.
+results.to_parquet(out_dir / 'holdout_predictions.parquet', index=False)
+pd.DataFrame([{
+    'RMSLE': holdout['RMSLE'],
+    'total': test_mask.sum(),
+    'evaluated': len(results),
+    'excluded': test_mask.sum() - len(results),
+    'coverage_percent': 100 * len(results) / test_mask.sum()
+}]).to_csv(out_dir / 'holdout_summary.csv', index=False)
+OUT 76 Total holdout observations: 1379020
+Evaluated observations: 1364798
+Excluded due to insufficient history: 14222
+Observations with inserted weather: 4711
+Evaluation coverage (%): 98.97
+
+OUT 76        LSTM Holdout
+RMSLE      1.630751
+OUT 76       building_id  meter           timestamp  site_id  meter_reading  \
+7320            0      0 2016-11-01 00:00:00        0        222.515   
+7321            0      0 2016-11-01 01:00:00        0        208.181   
+7322            0      0 2016-11-01 02:00:00        0        210.911   
+7323            0      0 2016-11-01 03:00:00        0        225.927   
+7324            0      0 2016-11-01 04:00:00        0        220.467   
+
+      is_synthetic_row  prediction   residual  log_residual  
+7320                 0  154.882170  67.632830      0.360378  
+7321                 0  155.542354  52.638646      0.289873  
+7322                 0  154.771828  56.139172      0.307774  
+7323                 0  148.751952  77.175048      0.415648  
+7324                 0  139.138103  81.328897      0.457645  
+CELL 77 The 24-hour requirement excluded 14,222 of 1,379,020 holdout readings. RMSLE reached 1.6308 on the remaining 98.97%, above all three tuned validation scores. The evaluation period, training budget and endpoint rules changed together. Validation required 48 continuous hours for a common comparison, while the final model required 24.
+CELL 78 #### 12.1.1 Matched comparison with XGBoost and LightGBM
+
+Report coverage against all observed holdout readings before matching. Then score each workflow on the same building, meter and hour. The trees use observed consumption through the preceding hour. The LSTM uses sequences of explanatory features without lagged consumption.
+CELL 79 trees = pd.read_parquet('tree_results/tree_model_holdout_predictions.parquet')
+assert not results.duplicated(key).any()
+assert not trees.duplicated(key).any()
+
+# Count valid predictions separately before restricting the comparison.
+prediction_columns = {
+    'LSTM': 'prediction',
+    'XGBoost': 'xgboost_prediction',
+    'LightGBM': 'lightgbm_prediction'
+}
+coverage_rows = []
+for name, column in prediction_columns.items():
+    frame = results if name == 'LSTM' else trees
+    valid = np.isfinite(frame[column]) & (frame[column] >= 0)
+    count = valid.sum()
+    coverage_rows.append([name, count, test_mask.sum(), 100 * count / test_mask.sum()])
+
+original_coverage = pd.DataFrame(
+    coverage_rows, columns=['model', 'evaluated', 'total', 'coverage_percent']
+)
+display(original_coverage.round(3))
+original_coverage.to_csv(out_dir / 'original_holdout_coverage.csv', index=False)
+
+# Check the shared targets before scoring any workflow on the intersection.
+matched = results.merge(trees, on=key, how='inner', validate='one_to_one',
+                        suffixes=('', '_tree'))
+assert len(matched) > 0
+np.testing.assert_array_equal(matched['meter_reading'], matched['meter_reading_tree'])
+
+for column in prediction_columns.values():
+    matched = matched[np.isfinite(matched[column]) & (matched[column] >= 0)]
+
+scores = []
+for name, column in prediction_columns.items():
+    rmsle = root_mean_squared_log_error(matched['meter_reading'], matched[column])
+    scores.append([name, rmsle, len(matched)])
+
+matched_scores = pd.DataFrame(scores, columns=['model', 'matched_RMSLE', 'observations'])
+display(matched_scores.round(5))
+matched_scores.to_csv(out_dir / 'matched_holdout.csv', index=False)
+OUT 79       model  evaluated    total  coverage_percent
+0      LSTM    1364798  1379020            98.969
+1   XGBoost    1350594  1379020            97.939
+2  LightGBM    1350594  1379020            97.939
+OUT 79       model  matched_RMSLE  observations
+0      LSTM        1.63777       1350594
+1   XGBoost        0.56974       1350594
+2  LightGBM        0.53193       1350594
+CELL 80 The intersection contains all 1,350,594 tree predictions. It excludes 14,204 additional LSTM predictions. On these shared hours, LightGBM scored 0.5319, XGBoost 0.5697 and the LSTM 1.6378. The tree workflows had access to recent consumption, which can carry information about the current load beyond the calendar and weather. Matching keys cannot isolate the effect of architecture.
+CELL 81 ### 12.2 Residuals and hourly profiles
+
+The density plot and histograms use a fixed sample of 40,000 readings. The original-scale histogram shows the central 98% for readability. All eligible readings remain in the evaluation. The profiles show one building per meter type with the highest available coverage in the first week of November.
+CELL 82 # Sample observations for efficient visualization
+sample = results.sample(min(40_000, len(results)), random_state=SEED)
+
+fig, axes = plt.subplots(1, 3, figsize=(16, 4))
+
+
+# Actual vs. predicted meter readings on the logarithmic scale
+x = np.log1p(sample['meter_reading'])
+y = np.log1p(sample['prediction'])
+
+hb = axes[0].hexbin(
+    x, y, gridsize=55, mincnt=1, bins='log', cmap='viridis'
+)
+
+upper = max(x.max(), y.max())
+
+axes[0].plot([0, upper], [0, upper], 'r--')
+axes[0].set(
+    title='Actual vs. Predicted',
+    xlabel='Actual (log1p)',
+    ylabel='Predicted (log1p)'
+)
+
+fig.colorbar(hb, ax=axes[0], label='Observation count')
+
+
+# Original-scale residual distribution (central 98%)
+lo, hi = sample['residual'].quantile([0.01, 0.99])
+
+sns.histplot(
+    sample.loc[sample['residual'].between(lo, hi), 'residual'],
+    bins=65,
+    ax=axes[1]
+)
+
+axes[1].set(
+    title='Original-Scale Residuals (Central 98%)',
+    xlabel='Residual'
+)
+
+
+# Logarithmic residual distribution
+sns.histplot(sample['log_residual'], bins=75, ax=axes[2])
+
+axes[2].set(
+    title='Logarithmic Residuals',
+    xlabel='Log Residual'
+)
+
+# Reference line representing zero prediction error
+for ax in axes[1:]:
+    ax.axvline(0, color='red', linestyle='--')
+
+plt.tight_layout()
+plt.savefig(fig_dir / 'residuals.png', dpi=150, bbox_inches='tight')
+plt.show()
+OUT 82 <Figure size 1600x400 with 4 Axes>
+CELL 83 Many observations follow the diagonal, and the residuals cluster near zero. The vertical band at zero actual consumption shows positive estimates during zero readings. The horizontal band near zero predicted consumption shows the reverse problem. Both contribute to the wide tails of the log residuals.
+CELL 84 # Select the first week of the holdout period
+week = results[results['timestamp'] < cut + pd.Timedelta(days=7)]
+
+# Select the building with the highest coverage for each meter type
+examples = (
+    week.groupby(['building_id', 'meter'])
+    .size()
+    .reset_index(name='observations')
+    .sort_values('observations', ascending=False)
+    .drop_duplicates('meter')
+    .sort_values('meter')
+)
+
+meter_labels = {
+    0: 'Electricity',
+    1: 'Chilled Water',
+    2: 'Steam',
+    3: 'Hot Water'
+}
+
+fig, axes = plt.subplots(
+    len(examples), 1,
+    figsize=(13, 3 * len(examples)),
+    sharex=True
+)
+
+axes = np.atleast_1d(axes)
+
+# Plot actual and predicted readings for each meter type
+for ax, row in zip(axes, examples.itertuples()):
+
+    part = week[
+        (week['building_id'] == row.building_id) &
+        (week['meter'] == row.meter)
+    ].sort_values('timestamp')
+
+    # Identify consecutive segments to avoid plotting across gaps
+    segments = part['timestamp'].diff().ne(
+        pd.Timedelta(hours=1)
+    ).cumsum()
+
+    for j, (_, block) in enumerate(part.groupby(segments)):
+
+        ax.plot(
+            block['timestamp'], block['meter_reading'],
+            color='steelblue',
+            label='Actual' if j == 0 else None
+        )
+
+        ax.plot(
+            block['timestamp'], block['prediction'],
+            color='darkorange',
+            label='Predicted' if j == 0 else None
+        )
+
+    ax.set_title(
+        f'Building {row.building_id} - {meter_labels[row.meter]}'
+    )
+
+    ax.set_ylabel('Meter Reading')
+    ax.legend()
+
+plt.xlabel('Timestamp')
+plt.tight_layout()
+plt.savefig(fig_dir / 'profiles.png', dpi=150, bbox_inches='tight')
+plt.show()
+OUT 84 <Figure size 1300x1200 with 4 Axes>
+CELL 85 In the first week of November, electricity predictions for building 1445 stayed near 6.3 through much of the observed variation. At building 1411 the model missed the sustained drop to zero chilled water use. Steam estimates for building 1427 often exceeded observations, while the hot water profile for building 112 smoothed several short peaks. These examples show why hourly timing matters for load monitoring. They cannot establish the cause of a change in demand.
+CELL 86 ### 12.3 Performance by meter, site and weather availability
+
+The dashed line shows overall holdout RMSLE. Each group is evaluated on its own eligible readings. Differences may reflect the mix of meters, buildings and hours in each group.
+CELL 87 # Calculate RMSLE for each group
+def breakdown(column):
+
+    rows = []
+
+    for value, group in results.groupby(column):
+
+        rows.append({
+            column: value,
+            'observations': len(group),
+            'RMSLE': root_mean_squared_log_error(
+                group['meter_reading'],
+                group['prediction']
+            )
+        })
+
+    return pd.DataFrame(rows).set_index(column)
+
+
+# Evaluate performance by meter type, site and weather availability
+by_meter = breakdown('meter').rename(index=meter_labels)
+
+by_site = breakdown('site_id')
+
+by_weather = breakdown('is_synthetic_row').rename(index={
+    0: 'Original weather row',
+    1: 'Inserted weather row'
+})
+
+
+# Display the performance summaries
+for label, table in [
+    ('Meter Type', by_meter),
+    ('Site', by_site),
+    ('Weather Availability', by_weather)
+]:
+
+    print(f'Performance by {label}')
+    display(table.round(4))
+
+
+# Optional: export performance summaries
+by_meter.to_csv(out_dir / 'holdout_by_meter.csv')
+by_site.to_csv(out_dir / 'holdout_by_site.csv')
+by_weather.to_csv(out_dir / 'holdout_by_weather.csv')
+
+
+# Visualize RMSLE across the different groups
+fig, axes = plt.subplots(1, 3, figsize=(17, 6))
+
+for ax, table, title in zip(
+    axes,
+    [by_meter, by_site, by_weather],
+    ['Meter Type', 'Site', 'Weather Availability']
+):
+
+    table['RMSLE'].sort_values().plot.barh(
+        ax=ax,
+        color='steelblue'
+    )
+
+    ax.axvline(
+        holdout['RMSLE'],
+        color='red',
+        linestyle='--',
+        label='Overall RMSLE'
+    )
+
+    ax.set_title(f'RMSLE by {title}')
+    ax.set_xlabel('RMSLE')
+    ax.legend()
+
+plt.tight_layout()
+plt.savefig(fig_dir / 'group_performance.png', dpi=150, bbox_inches='tight')
+plt.show()
+OUT 87 Performance by Meter Type
+
+OUT 87                observations   RMSLE
+meter                              
+Electricity          762704  1.5220
+Chilled Water        309652  1.7817
+Steam                192224  1.7180
+Hot Water            100218  1.7656
+OUT 87 Performance by Site
+
+OUT 87          observations   RMSLE
+site_id                      
+0               61464  4.6325
+1               43920  1.2934
+2              207875  1.2251
+3              128042  0.5695
+4               92596  0.2841
+5               71736  0.7285
+6               42311  1.2308
+7               61488  1.8271
+9              249935  1.9764
+10              36399  1.2128
+11              20306  0.4497
+12              29280  0.4659
+13              84649  1.2191
+14             110684  1.8023
+15             124113  0.5886
+OUT 87 Performance by Weather Availability
+
+OUT 87                       observations   RMSLE
+is_synthetic_row                          
+Original weather row       1360087  1.6316
+Inserted weather row          4711  1.3661
+OUT 87 <Figure size 1700x600 with 3 Axes>
+CELL 88 Electricity had the lowest RMSLE (1.5220) and chilled water the highest (1.7817). Site differences were wider, from 0.2841 at site 4 to 4.6325 at site 0. The 4,711 readings linked to inserted weather rows had lower RMSLE (1.3661) than those on original rows (1.6316). The groups differ in size and may cover different conditions, so the result cannot establish a benefit from weather filling.
+CELL 89 ### 12.4 Site contributions to error
+
+The observation share provides a reference for each site's share of squared errors. A larger share of squared log error than observations means the site's mean squared log error exceeds the overall average.
+CELL 90 # Calculate squared error contributions by site
+site_sse = results['residual'].pow(2).groupby(results['site_id']).sum()
+
+site_ssle = results['log_residual'].pow(2).groupby(results['site_id']).sum()
+
+
+# Compare observation shares and error contributions
+site_shares = pd.DataFrame({
+    'Observations (%)': 100 * by_site['observations'] / len(results),
+    'Squared Error (%)': 100 * site_sse / site_sse.sum(),
+    'Squared Log Error (%)': 100 * site_ssle / site_ssle.sum()
+})
+
+site_shares = site_shares.sort_values(
+    'Squared Log Error (%)', ascending=False
+)
+
+display(site_shares.round(2))
+
+
+# Visualize observation and error contributions
+site_shares.plot.bar(figsize=(13, 5), rot=0)
+
+plt.title('Contribution to Overall Prediction Error by Site')
+plt.xlabel('Site ID')
+plt.ylabel('Contribution (%)')
+plt.legend()
+plt.tight_layout()
+plt.savefig(fig_dir / 'site_contributions.png', dpi=150, bbox_inches='tight')
+plt.show()
+
+site_shares.to_csv(out_dir / 'site_error_contributions.csv', index=True)
+OUT 90          Observations (%)  Squared Error (%)  Squared Log Error (%)
+site_id                                                            
+0                    4.50                0.0                  36.34
+9                   18.31                0.0                  26.90
+14                   8.11                0.0                   9.91
+2                   15.23                0.0                   8.60
+7                    4.51                0.0                   5.66
+13                   6.20              100.0                   3.47
+1                    3.22                0.0                   2.02
+6                    3.10                0.0                   1.77
+10                   2.67                0.0                   1.48
+15                   9.09                0.0                   1.18
+3                    9.38                0.0                   1.14
+5                    5.26                0.0                   1.05
+4                    6.78                0.0                   0.21
+12                   2.15                0.0                   0.18
+11                   1.49                0.0                   0.11
+OUT 90 <Figure size 1300x500 with 1 Axes>
+CELL 91 Site 13 contributed 99.997% of squared error in original units but only 3.47% of squared log error. For example, the steam reading at building 1099 on 9 November at 14:00 was 21,847,900 against a prediction of 7,929. The log scale shifts attention to other sites. Site 0 accounted for 4.50% of observations and 36.34% of squared log error, while site 9 contributed another 26.90%.
+CELL 92 ## 13. Conclusions and limitations
+
+**Model selection.** Tuning improved mean validation RMSLE by 3.8%, but the selected model's error rose from 1.1623 in validation to 1.6308 on the November and December holdout. The search took about 93 seconds and the final GPU fit about 87 seconds. Sampling kept the experiment manageable. One year of data provides no independent check of whether the same seasonal patterns recur.
+
+**Coverage and energy use.** The LSTM covered 98.97% of observed holdout hours across the meter series. Gaps still limit coverage when a new sequence starts. Electricity had the lowest meter-level error, yet site 0 contributed more than a third of squared log error. The log target limits the influence of extreme readings, so peak-sensitive applications also need scrutiny of errors in original units. Calendar indicators cannot reveal actual attendance or building use. The data do not establish whether changes in occupancy, equipment or metering caused individual errors.
+
+**Workflow comparison.** LightGBM achieved the lowest RMSLE on matched readings. Both tree models used earlier observed consumption through the preceding hour. The LSTM used explanatory sequences ending at the target hour, with no lagged readings. The workflows also used different validation lengths and training budgets. The scores support a comparison under these information assumptions, but do not establish which architecture would perform best with identical inputs or in a forecast made weeks ahead.
