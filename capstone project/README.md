@@ -228,6 +228,6 @@ To launch the optional dashboard with the environment above, run `& $python -m p
 
 ## Acknowledgments and References
 
-- **Talal Al Othman**, General Assembly Data Science Bootcamp, DSBPT4. The tree notebook credits Shivalika for the history functions adapted to the hourly meter series.
+- **Talal Al Othman**, General Assembly Data Science Bootcamp, DSBPT4. 
 - **ASHRAE and Kaggle** provided the competition data and benchmark. [Great Energy Predictor III](https://www.kaggle.com/competitions/ashrae-energy-prediction) · [Miller et al. (2020), competition overview and results](https://arxiv.org/abs/2007.06933) · [Related Building Data Genome Project 2 paper](https://pubmed.ncbi.nlm.nih.gov/33110076/)
 - **Modeling references.** [XGBoost parameters](https://xgboost.readthedocs.io/en/stable/parameter.html) · [LightGBM growth algorithms](https://lightgbm.readthedocs.io/en/stable/Features.html) · [PyTorch LSTM](https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html) · [Optuna](https://optuna.readthedocs.io/en/stable/) · [TimeSeriesSplit](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html)
