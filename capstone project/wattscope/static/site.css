@@ -503,6 +503,10 @@ small {
   margin-top: 13px;
 }
 
+#period-options {
+  flex-wrap: wrap;
+}
+
 .btn,.icon-btn,.text-btn {
   border-radius: 8px;
   display: inline-flex;
@@ -1124,11 +1128,32 @@ input::placeholder {
   height: 15px;
 }
 
-.chart-key {
+.chart-key,#trend-legend {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.chart-key {
   padding: 9px 15px 0;
+}
+
+.actual-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 25px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.actual-option input {
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--primary);
 }
 
 .key-button {
@@ -1168,6 +1193,11 @@ input::placeholder {
 .chart-foot i {
   width: 14px;
   height: 14px;
+}
+
+.historical-errors {
+  margin-top: 13px;
+  overflow-x: auto;
 }
 
 .subchart-grid,.about-grid {

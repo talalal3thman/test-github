@@ -12,7 +12,8 @@ import time
 APP_FILE = Path(__file__).resolve()
 APP_DIR = APP_FILE.parent
 LOCAL_HOST = '127.0.0.1'
-READY_RESPONSE = b'wattscope-model-selection-ready\n'
+# Change this marker when an older background server cannot serve the updated dashboard.
+READY_RESPONSE = b'wattscope-historical-evaluation-ready\n'
 
 
 def project_python():

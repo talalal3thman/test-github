@@ -13,7 +13,7 @@ from plotly import __file__ as plotly_file
 
 from analytics import FREQUENCIES, MODEL_NAMES, report, bucket_series
 from app import READY_RESPONSE
-from engine import FIRST, LAST, METERS, Panel, meter_unit
+from engine import FIRST_2016, FIRST, LAST_2016, LAST, METERS, Panel, meter_readings, meter_unit
 from lightgbm_forecast import LightGBMForecast
 
 app = Flask(__name__)
@@ -66,7 +66,7 @@ def chart_library():
 def catalog():
     data = panel()
     return jsonify(buildings=list(data.buildings.values()), counts=data.counts, meterTypes=METERS,
-                   start=FIRST.date().isoformat(), end=LAST.date().isoformat(), rows=data.test_rows,
+                   start=FIRST_2016.date().isoformat(), end=LAST.date().isoformat(), rows=data.test_rows,
                    sites=len({row['site'] for row in data.buildings.values()}))
 
 
@@ -81,9 +81,19 @@ def lightgbm():
 
 
 def estimate(building, meters, start, end, model):
+    predictor = lightgbm() if model == 'lightgbm' else panel()
+    building_id = building['id']
+    if end < FIRST:
+        return predictor.predict_2016(building_id, meters, start, end), {}
+    test_start = max(start, FIRST)
     if model == 'lightgbm':
-        return lightgbm().predict(building['id'], meters, start, end)
-    return panel().predict(building['id'], meters, start, end), {}
+        estimates, seed_filled = predictor.predict(building_id, meters, test_start, end)
+    else:
+        estimates, seed_filled = predictor.predict(building_id, meters, test_start, end), {}
+    if start < FIRST:
+        historical = predictor.predict_2016(building_id, meters, start, LAST_2016)
+        estimates = {meter: pd.concat([historical[meter], estimates[meter]]) for meter in meters}
+    return estimates, seed_filled
 
 
 def selection(params):
@@ -93,7 +103,7 @@ def selection(params):
     data = panel()
     building = data.buildings.get(int(building_id))
     if building is None:
-        raise ValueError(f'Building {building_id} is not in this dataset.')
+        raise ValueError(f'Building {building_id} is not in the Education catalog.')
     choices = str(params.get('meters', '')).split(',')
     if choices == ['all']:
         meters = building['meters']
@@ -108,8 +118,8 @@ def selection(params):
         raise ValueError('Enter a valid start and end date.')
     start, end = map(pd.Timestamp, dates)
     end += pd.Timedelta(hours=23)
-    if not FIRST <= start <= end <= LAST:
-        raise ValueError('Choose an ordered date range between January 1, 2017 and December 31, 2018.')
+    if not FIRST_2016 <= start <= end <= LAST:
+        raise ValueError('Choose an ordered date range between January 1, 2016 and December 31, 2018.')
     resolution = params.get('resolution', 'daily')
     if not isinstance(resolution, str) or resolution not in FREQUENCIES:
         raise ValueError('Choose Hourly, Daily, Weekly or Monthly resolution.')
@@ -124,9 +134,10 @@ def predictions():
     try:
         building, meters, start, end, resolution, model = selection(request.args)
         estimates, seed_filled = estimate(building, meters, start, end, model)
+        actuals = {meter: meter_readings(building['id'], meter).loc[start:end] for meter in meters} if end <= LAST_2016 else {}
     except ValueError as error:
         return jsonify(error=str(error)), 400
-    return jsonify(report(building, estimates, start, end, resolution, model, seed_filled))
+    return jsonify(report(building, estimates, start, end, resolution, model, seed_filled, actuals))
 
 
 def export_table(building, estimates, start, end, resolution, model):

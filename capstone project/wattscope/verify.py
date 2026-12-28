@@ -7,7 +7,7 @@ import pandas as pd
 from openpyxl import load_workbook
 
 from server import app, panel
-from engine import MODEL_DIR, KEYS
+from engine import EDUCATION, HOLDOUT_START, MODEL_DIR, RAW_METADATA, KEYS
 from lightgbm_forecast import HISTORY, TREE_DIR, LightGBMForecast
 
 
@@ -110,11 +110,14 @@ def check_api(data):
             assert meter['count'] == 17520 and meter['matchedHours'] == 8760
             assert meter['peak'] >= meter['low'] >= 0
             assert sum(meter['trend']['hours']) == meter['count']
-        for year in (2017, 2018):
-            for aggregation in ('daily','monthly'):
-                yearly = request(start=f'{year}-01-01', end=f'{year}-12-31', resolution=aggregation, meters='0').json
-                assert yearly['meters'][0]['count'] == 8760
-                assert yearly['meters'][0]['yoy'] is None
+        for model in ('lstm', 'lightgbm'):
+            for year in (2017, 2018):
+                for aggregation in ('daily', 'monthly'):
+                    yearly = request(start=f'{year}-01-01', end=f'{year}-12-31', resolution=aggregation, meters='0', model=model).json
+                    assert yearly['meters'][0]['count'] == 8760 and yearly['meters'][0]['yoy'] is None
+                    assert not yearly['actualAvailable'] and yearly['holdoutStart'] is None
+        tree_both = request(meters='0', model='lightgbm').json
+        assert tree_both['meters'][0]['count'] == 17520 and not tree_both['actualAvailable']
         custom = request(building=0, meters='0', start='2017-01-02', end='2017-01-03', resolution='hourly').json['meters'][0]
         assert custom['count'] == 48 and len(custom['trend']['values']) == 48 and custom['unit'] == 'kBTU'
         no_context = []
@@ -153,9 +156,111 @@ def check_api(data):
         print('Catalog, periods, coverage, invalid inputs, KPIs, units, evaluation and three download formats verified.')
 
 
+def check_education_catalog(data):
+    source = pd.read_parquet(data.test_file, columns=['building_id', 'meter', 'primary_use']).drop_duplicates()
+    expected = source.loc[source.primary_use.eq(EDUCATION)].groupby('building_id').meter.agg(set).to_dict()
+    historical = pd.read_parquet(data.train_file, columns=['building_id', 'meter', 'primary_use']).drop_duplicates()
+    assert historical.loc[historical.primary_use.eq(EDUCATION)].groupby('building_id').meter.agg(set).to_dict() == expected
+    with app.test_client() as client:
+        buildings = client.get('/api/catalog').json['buildings']
+        assert len(buildings) == len({row['id'] for row in buildings}) == 549
+        assert all(row['use'] == EDUCATION for row in buildings)
+        assert {row['id']: set(row['meters']) for row in buildings} == expected
+        assert expected[1099] == {0, 2}
+        if RAW_METADATA.is_file():
+            metadata = pd.read_csv(RAW_METADATA)
+            assert set(expected) == set(metadata.loc[metadata.primary_use.eq(EDUCATION), 'building_id'])
+            excluded = metadata.loc[metadata.primary_use.ne(EDUCATION), 'building_id']
+            query = dict(meters='all', start='2016-11-01', end='2016-11-01')
+            for building in excluded:
+                response = client.get('/api/predictions', query_string=query | {'building': building})
+                assert response.status_code == 400 and 'Education catalog' in response.json['error']
+            assert client.get('/api/export/csv', query_string=query | {'building': excluded.iloc[0]}).status_code == 400
+    print('Verified 549 original Education IDs and all 959 meter pairs against the prediction datasets.')
+
+
+def check_2016(data):
+    building, meter = 1232, 0
+    start, end = '2016-11-15', '2016-11-17'
+    filters = [('building_id', '=', building), ('meter', '=', meter)]
+    recorded = pd.read_parquet(data.train_file, columns=['timestamp', 'meter_reading'], filters=filters)
+    readings = recorded.set_index('timestamp').meter_reading.sort_index()
+    archives = {
+        'lstm': (MODEL_DIR / 'holdout_predictions.parquet', 'prediction'),
+        'lightgbm': (TREE_DIR / 'tree_model_holdout_predictions.parquet', 'lightgbm_prediction'),
+    }
+    with app.test_client() as client:
+        assert client.get('/api/catalog').json['start'] == '2016-01-01'
+        base = dict(building=building, meters=str(meter), start=start, end=end, resolution='hourly')
+
+        def request(**changes):
+            response = client.get(f'/api/predictions?{urlencode(base | changes)}')
+            assert response.status_code == 200, response.json
+            return response.json
+
+        for model, (path, column) in archives.items():
+            hourly = request(model=model)
+            assert hourly['actualAvailable'] and hourly['holdoutStart'] == HOLDOUT_START.date().isoformat()
+            result = hourly['meters'][0]
+            measured = readings.loc[start:end]
+            np.testing.assert_array_equal(result['actualTrend']['values'], measured)
+            assert result['actualTrend']['hours'] == [1] * len(measured)
+            archived = pd.read_parquet(path, columns=['timestamp', column], filters=filters)
+            expected = archived.set_index('timestamp')[column].sort_index().loc[start:end]
+            np.testing.assert_array_equal(result['trend']['values'], expected)
+            weekly = request(model=model, resolution='weekly')['meters'][0]
+            np.testing.assert_allclose(weekly['actualTrend']['values'], [measured.astype('float64').sum()])
+            np.testing.assert_allclose(weekly['trend']['values'], [result['total']])
+
+            first = request(model=model, start='2016-01-01', end='2016-01-01')['meters'][0]
+            assert first['trend']['values'][0] is None and first['actualTrend']['values'][0] is not None
+            annual = request(model=model, start='2016-01-01', end='2016-12-31')['meters'][0]
+            timeline = pd.DatetimeIndex(pd.to_datetime(annual['trend']['starts']))
+            values = pd.Series(annual['trend']['values'], index=timeline)
+            assert len(values) == 8784 and values.loc['2016-02-29'].notna().any()
+            pairs = readings.reindex(timeline).astype('float64').to_frame('actual').assign(predicted=values).dropna()
+            for phase, mask in [('training', pairs.index < HOLDOUT_START), ('holdout', pairs.index >= HOLDOUT_START)]:
+                paired = pairs.loc[mask]
+                errors = annual['historicalErrors'][phase]
+                residual = paired.predicted - paired.actual
+                assert errors['hours'] == len(paired) > 0
+                np.testing.assert_allclose(errors['mae'], residual.abs().mean())
+                np.testing.assert_allclose(errors['rmse'], np.sqrt((residual ** 2).mean()))
+                np.testing.assert_allclose(errors['rmsle'], np.sqrt(((np.log1p(paired.predicted) - np.log1p(paired.actual)) ** 2).mean()))
+
+            boundary = request(model=model, start='2016-10-31', end='2016-11-06', resolution='weekly')['meters'][0]
+            assert boundary['trend']['starts'] == ['2016-10-31T00:00', '2016-11-01T00:00']
+            buckets = [pairs.actual.loc['2016-10-31'], pairs.actual.loc['2016-11-01':'2016-11-06']]
+            assert boundary['trend']['hours'] == [len(bucket) for bucket in buckets]
+            if buckets[0].empty:
+                buckets[0] = readings.loc['2016-10-31'].astype('float64')
+            assert boundary['actualTrend']['hours'] == [len(bucket) for bucket in buckets]
+            np.testing.assert_allclose(boundary['actualTrend']['values'], [bucket.sum() for bucket in buckets])
+            crossing = request(model=model, start='2016-12-31', end='2017-01-01')
+            assert crossing['meters'][0]['count'] == 48 and not crossing['actualAvailable']
+            assert 'actualTrend' not in crossing['meters'][0]
+        timestamps = readings.index
+        gaps = pd.date_range(timestamps[0], timestamps[-1], freq='h').difference(timestamps)
+        assert len(gaps)
+        gap = gaps[0]
+        day = gap.date().isoformat()
+        for model in archives:
+            sample = request(model=model, start=day, end=day)['meters'][0]
+            assert sample['actualTrend']['values'][gap.hour] is None
+            assert sample['trend']['values'][gap.hour] is None
+        after_gap = timestamps[timestamps.searchsorted(gap)]
+        day = after_gap.date().isoformat()
+        restarted = request(model='lstm', start=day, end=day)['meters'][0]
+        assert restarted['actualTrend']['values'][after_gap.hour] is not None
+        assert restarted['trend']['values'][after_gap.hour] is None
+    print('Verified 2016 actuals, archive reuse, gaps, full-year coverage, split metrics and the holdout boundary for both models.')
+
+
 if __name__ == '__main__':
     data = panel()
     check_archived_predictions(data)
     check_test_alignment(data)
     check_lightgbm(data)
+    check_education_catalog(data)
     check_api(data)
+    check_2016(data)

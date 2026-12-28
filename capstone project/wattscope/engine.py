@@ -24,17 +24,44 @@ MODEL_DIR = Path(os.getenv('WATTSCOPE_MODEL_DIR', PROJECT / 'lstm_results'))
 DATA_DIR = Path(os.getenv('WATTSCOPE_DATA_DIR', PROJECT / 'merged_data'))
 CACHE_DIR = Path(os.getenv('WATTSCOPE_CACHE_DIR', Path(__file__).resolve().parent / '.cache'))
 RAW_METADATA = Path(os.getenv('WATTSCOPE_BUILDINGS', Path.home() / 'iCloudDrive/GA/ashare-energy-prediction-dataset/building_metadata.csv'))
+FIRST_2016 = pd.Timestamp('2016-01-01')
+HOLDOUT_START = pd.Timestamp('2016-11-01')
 FIRST = pd.Timestamp('2017-01-01')
+LAST_2016 = FIRST - pd.Timedelta(hours=1)
 LAST = pd.Timestamp('2018-12-31 23:00:00')
 METERS = {0: 'Electricity', 1: 'Chilled Water', 2: 'Steam', 3: 'Hot Water'}
 KEYS = ['building_id', 'meter', 'timestamp']
 STATIC = ['building_id', 'site_id', 'primary_use', 'square_feet']
+EDUCATION = 'Education'
+PANEL_VERSION = 2
 
 
 def meter_unit(site, meter):
     if meter == 0:
         return 'kBTU' if site == 0 else 'kWh'
     return 'kWh-equivalent'
+
+
+def training_meter(building, meter, columns):
+    return pd.read_parquet(
+        DATA_DIR / 'train_merged.parquet', columns=list(dict.fromkeys(['timestamp', *columns])),
+        filters=[('building_id', '=', building), ('meter', '=', meter), ('primary_use', '=', EDUCATION)],
+    ).sort_values('timestamp')
+
+
+@lru_cache(maxsize=64)
+def meter_readings(building, meter):
+    return training_meter(building, meter, ['meter_reading']).set_index('timestamp').meter_reading.dropna()
+
+
+def archived_predictions(path, column, building, meter, eligible):
+    hours = eligible[eligible >= HOLDOUT_START]
+    if hours.empty or not path.is_file():
+        return pd.Series(index=hours[:0], dtype='float64', name='prediction')
+    saved = pd.read_parquet(path, columns=['timestamp', column], filters=[
+        ('building_id', '=', building), ('meter', '=', meter), ('timestamp', '>=', HOLDOUT_START),
+    ]).set_index('timestamp')[column]
+    return saved.reindex(hours).dropna().astype('float64').rename('prediction')
 
 
 class EnergyLSTM(nn.Module):
@@ -127,7 +154,7 @@ class Panel:
         self.weather_path = self.cache / 'site_hours.parquet'
         try:
             catalog = json.loads(self.index_path.read_text(encoding='utf-8'))
-            if catalog['source'] != self.signature or catalog['version'] != 1:
+            if catalog['source'] != self.signature or catalog['version'] != PANEL_VERSION:
                 raise ValueError('Source changed')
             self.coverage = np.load(self.coverage_path, allow_pickle=False)
             self.site_hours = pd.read_parquet(self.weather_path)
@@ -157,6 +184,7 @@ class Panel:
             parquet = pq.ParquetFile(path)
             for chunk in parquet.iter_batches(columns=columns, batch_size=500_000):
                 frame = chunk.to_pandas()
+                frame = frame.loc[frame.primary_use.eq(EDUCATION)]
                 if not is_test:
                     frame = frame.loc[frame.timestamp >= self.first_context]
                 if frame.empty:
@@ -183,7 +211,7 @@ class Panel:
         if lookup.building_id.duplicated().any():
             raise ValueError('Building metadata differs between test rows.')
         served = coverage[:, :, self.on_test].any(axis=2)
-        catalog = {'version': 1, 'source': self.signature, 'test_rows': test_rows, 'buildings': [
+        catalog = {'version': PANEL_VERSION, 'source': self.signature, 'test_rows': test_rows, 'buildings': [
             {'id': int(row.building_id), 'site': int(row.site_id), 'use': str(row.primary_use),
              'area': int(row.square_feet), 'year': None, 'floors': None,
              'meters': np.flatnonzero(served[row.building_id]).tolist()}
@@ -223,6 +251,25 @@ class Panel:
             for meter in meters:
                 result[meter] = self.meter_predictions(building, meter).loc[start:end]
         return result
+
+    @lru_cache(maxsize=64)
+    def meter_predictions_2016(self, building, meter):
+        frame = training_meter(building, meter, [*self.model.inputs, 'meter_reading'])
+        times = pd.DatetimeIndex(frame.timestamp)
+        offset = self.length - 1
+        endpoints = np.arange(offset, len(times))
+        # The sorted meter rows are unique and on the hour, so the span also checks for gaps.
+        complete = times[endpoints] - times[endpoints - offset] == pd.Timedelta(hours=offset)
+        endpoints = endpoints[complete & frame.meter_reading.notna().to_numpy()[endpoints]]
+        archive = archived_predictions(MODEL_DIR / 'holdout_predictions.parquet', 'prediction', building, meter, times[endpoints])
+        endpoints = endpoints[~times[endpoints].isin(archive.index)]
+        values = self.model.predict(building, frame, endpoints)
+        generated = pd.Series(values, index=times[endpoints], name='prediction')
+        return pd.concat([generated, archive]).sort_index()
+
+    def predict_2016(self, building, meters, start, end):
+        with self.model.lock:
+            return {meter: self.meter_predictions_2016(building, meter).loc[start:end] for meter in meters}
 
     @lru_cache(maxsize=1)
     def performance(self):

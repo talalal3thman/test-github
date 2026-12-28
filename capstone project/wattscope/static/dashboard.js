@@ -31,7 +31,7 @@ const definitions = {
   peak:['Peak hourly consumption','The largest predicted reading in any one hour. It helps you see when the model estimates the building’s energy use was highest.'],
   count:['Predictions generated','The number of hourly records with complete input windows. The count stays hourly when chart totals are grouped into days, weeks, or months.'],
   units:['Meter units','A kilowatt-hour (kWh) is the energy used by a 1,000-watt device running for one hour. Site 0 electricity uses kBTU. Thermal services keep their source energy-equivalent units. WattScope keeps meter totals separate.'],
-  trend:['Consumption over time','Each point is the sum of predicted readings in one hour, day, week, or month. Weeks start on Monday. Buckets at the edges include only the selected dates. Drag to zoom, and double-click the plot to reset.'],
+  trend:['Consumption over time','Each point is the sum of readings in one hour, day, week, or month. Weeks start on Monday. In 2016, the chart compares predictions and actual readings over matching hours whenever both are available. Drag to zoom, and double-click the plot to reset.'],
   monthly:['Monthly comparison','Each bar adds hourly predictions for that month in the selected date range. A missing bar means no predictions for that month. If your selection covers part of a month, its bar is a partial total.'],
   heatmap:['Weekly heatmap','Each square shows average use at one time of the week, such as Mondays at 09:00. The color scale shows which times have higher predictions. Empty squares have no readings.'],
   dailyProfile:['Typical daily profile','Each line averages all readings for the same hour of the day. Weekdays and weekends are calculated separately so you can spot differences in the daily routine.'],
@@ -44,6 +44,7 @@ const definitions = {
   predictionModel:['Prediction model','LightGBM uses recent consumption along with weather and building details. For 2017–2018, it feeds earlier estimates into later hours. The LSTM uses a 24-hour sequence of weather, calendar and building inputs.'],
 };
 const meterInfo = ['electricity','chilled','steam','hot'];
+const periods = {2016:['2016-01-01','2016-12-31'],2017:['2017-01-01','2017-12-31'],2018:['2018-01-01','2018-12-31'],both:['2017-01-01','2018-12-31']};
 const state = {catalog:null,building:null,filter:0,meters:new Set(),period:'both',resolution:'weekly',result:null,focus:0,visible:new Set(),serial:0,suggestIndex:-1,suggestions:[],running:false};
 const plotly = new Promise((resolve,reject) => {
   const script = document.createElement('script');
@@ -155,7 +156,7 @@ function searchBuilding() {
   const id = typedId($('building-id').value);
   const row = /^[0-9]{1,5}$/.test(id) && state.catalog.buildings.find(building=>building.id===Number(id));
   if (!row) {
-    message($('search-error'),id ? `Building ${id} was not found. Enter an ID from the catalog.` : 'Enter a Building ID, or browse the building catalog.');
+    message($('search-error'),id ? `Building ${id} is not in the Education catalog.` : 'Enter a Building ID, or browse the building catalog.');
     $('building-id').setAttribute('aria-invalid','true'); $('building-id').focus(); hideSuggestions(); return;
   }
   if (state.filter && row.meters.length!==state.filter) {
@@ -178,8 +179,7 @@ function setPeriod(period) {
   updatePending();
 }
 function requested() {
-  const presets={both:['2017-01-01','2018-12-31'],2017:['2017-01-01','2017-12-31'],2018:['2018-01-01','2018-12-31']};
-  const [start,end] = presets[state.period] || [$('start-date').value,$('end-date').value];
+  const [start,end] = periods[state.period] || [$('start-date').value,$('end-date').value];
   return {building:state.building?.id,meters:[...state.meters].sort().join(','),start,end,resolution:state.resolution,model:$('prediction-model').value};
 }
 function applied() {
@@ -207,7 +207,7 @@ function showExport(open) {
 async function run(query = requested(), resolutionOnly = false) {
   if (query.building == null) return;
   if (!query.start || !query.end || query.start>query.end || query.start<state.catalog.start || query.end>state.catalog.end) {
-    message($('form-message'),'Enter an ordered date range within 2017–2018.'); return;
+    message($('form-message'),'Enter an ordered date range within 2016–2018.'); return;
   }
   const serial = ++state.serial;
   state.running=true; message($('form-message')); updatePending();
@@ -223,6 +223,7 @@ async function run(query = requested(), resolutionOnly = false) {
     if (serial!==state.serial) return;
     const last = state.result;
     state.result=data;
+    if (!resolutionOnly && data.holdoutStart) $('show-actual').checked=true;
     const sameMeters = last?.building.id===data.building.id && last.meters.map(m=>m.id).join()===data.meters.map(m=>m.id).join();
     if (!sameMeters || !data.meters.some(m=>m.id===state.focus)) state.focus=data.meters[0].id;
     if (!sameMeters) state.visible=new Set(data.meters.map(m=>m.id));
@@ -259,16 +260,40 @@ function sparkline(values) {
   const points=samples.map((value,index)=>`${1+index*51/(samples.length-1)},${19-(value-low)*17/range}`).join(' ');
   return `<svg class="spark" viewBox="0 0 54 21" aria-hidden="true"><polyline points="${points}" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
+function renderHistoricalErrors(meter) {
+  const panel = $('historical-errors');
+  const errors = meter.historicalErrors;
+  panel.hidden = !errors;
+  if (!errors) return;
+  const score = value=>value===null?'—':value.toFixed(4);
+  const rows = [['Training (in-sample)',errors.training],['Holdout (out-of-sample)',errors.holdout]];
+  panel.innerHTML = `<table class="data-table"><caption>Hourly prediction errors · ${escapeHtml(meter.label)}</caption>
+    <thead><tr><th scope="col">Period</th><th scope="col">Paired hours</th><th scope="col">RMSLE</th><th scope="col">MAE (${escapeHtml(meter.unit)})</th><th scope="col">RMSE (${escapeHtml(meter.unit)})</th></tr></thead>
+    <tbody>${rows.map(([label,row])=>`<tr><th scope="row">${label}</th><td>${fmt.format(row.hours)}</td><td>${score(row.rmsle)}</td><td>${score(row.mae)}</td><td>${score(row.rmse)}</td></tr>`).join('')}</tbody></table>`;
+}
 function renderResult() {
   const data=state.result;
   const meter=data.meters.find(m=>m.id===state.focus);
   const shortUnit=meter.unit==='kWh-equivalent'?'kWh-eq':meter.unit;
   $('result-context').textContent=`Building ${data.building.id} · ${data.modelLabel} · ${data.meters.length===1?meter.label:`${data.meters.length} meters`} · ${dateTime(data.start)} – ${dateTime(data.end)}`;
   const filled = data.meters.reduce((sum, entry) => sum + entry.seedFilledHours, 0);
-  const availability = 'Measured readings are unavailable for 2017–2018.';
-  const recursion = ' LightGBM feeds earlier predictions into later hours.';
+  const has2016 = data.start < periods.both[0];
+  const hasTest = data.end >= periods.both[0];
+  const notes = [];
+  if (hasTest) notes.push('Measured readings are unavailable for 2017–2018.');
+  if (data.actualAvailable) notes.push('When both lines have a value, their totals use the same hours. Actual-only values show available readings.');
+  else if (has2016 && !hasTest) notes.push('No actual readings are available for the selected meters and dates.');
+  else if (has2016) notes.push('Select dates within 2016 to compare with actual meter readings.');
+  if (data.holdoutStart) {
+    notes.push('January–October shows in-sample training results. November–December shows out-of-sample holdout results.');
+    if (data.start < data.holdoutStart && data.end >= data.holdoutStart) notes.push('The vertical line marks November 1, the start of the holdout.');
+  }
   const seed = filled ? ` Historical medians filled ${fmt.format(filled)} missing starting meter-hours.` : '';
-  $('prediction-note').textContent = availability + (data.model === 'lightgbm' ? recursion + seed : '');
+  if (data.model === 'lightgbm' && has2016) notes.push('For 2016, LightGBM uses earlier measured readings as inputs.');
+  if (data.model === 'lightgbm' && hasTest) notes.push('LightGBM feeds earlier predictions into later hours.' + seed);
+  $('prediction-note').textContent = notes.join(' ');
+  $('actual-option').hidden=!data.actualAvailable;
+  $('monthly-context').textContent = has2016 ? 'Monthly totals in the selected period' : '2017 and 2018 totals in the selected period';
   $('chart-description').textContent = data.meters.length===1 ? `${data.resolution[0].toUpperCase()+data.resolution.slice(1)} totals · ${meter.label} (${meter.unit})` : `${data.resolution[0].toUpperCase()+data.resolution.slice(1)} totals · Separate scales for each meter`;
   $('pattern-context').textContent=`${meter.label} · ${meter.unit}`;
   $('metric-focus').hidden=data.meters.length<2;
@@ -280,6 +305,7 @@ function renderResult() {
     metricCard('Predictions generated','database','count',meter.count,'',`${fmt.format(meter.count)} of ${fmt.format(meter.expected)} hours`),
   ].join('');
   decorate($('metrics'));
+  renderHistoricalErrors(meter);
   $('insights').innerHTML=meter.insights.map(item=>`<article class="panel insight"><div class="tile-icon">${icon(item.type)}</div><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.body)}</p></article>`).join('') || '<div class="panel empty-mini">Choose a longer period to see observations from the available predictions.</div>';
   all('button',$('resolution')).forEach(button=>pressed(button,button.dataset.resolution===data.resolution));
   drawLegend();
@@ -294,7 +320,11 @@ async function renderGraphs() {
   if(!data) return;
   const meter=data.meters.find(m=>m.id===state.focus);
   const dark=document.documentElement.dataset.theme==='dark';
-  await Promise.all([timeline(data,state.visible,dateTime,dark),patterns(meter,data,dark)]);
+  await Promise.all([timeline(data,state.visible,dateTime,dark,$('show-actual').checked),patterns(meter,data,dark)]);
+}
+async function renderTimeline() {
+  await plotly;
+  await timeline(state.result,state.visible,dateTime,document.documentElement.dataset.theme==='dark',$('show-actual').checked);
 }
 
 async function showPerformance() {
@@ -315,8 +345,9 @@ async function showPerformance() {
     }).join('');
     target.innerHTML=`<div class="metric-grid">${metrics.map(([title,key,value,note])=>`<article class="panel metric-card"><div class="metric-title"><span class="tile-icon">${icon('activity')}</span>${title}${infoButton(key)}</div><div class="metric-value">${value}</div><p class="metric-note">${note}</p></article>`).join('')}</div>
       <div class="panel"><p class="performance-note">The comparison uses the same ${fmt.format(matched.rows)} measured hours. LightGBM used earlier measured readings during this one-hour-ahead evaluation. Its 2017–2018 predictions reuse earlier estimates, and their error is unknown.</p>
-      <table class="data-table"><caption>RMSLE by meter on each model’s eligible 2016 hours</caption><thead><tr><th scope="col">Meter</th><th scope="col">LightGBM</th><th scope="col">LSTM</th></tr></thead><tbody>${meterRows}</tbody></table>
-      <p class="performance-note">On all ${fmt.format(data.rows)} LSTM holdout rows, RMSLE was ${data.rmsle.toFixed(3)}, MAE was ${decimal.format(data.mae)}, RMSE was ${decimal.format(data.rmse)}, and R² was ${data.r2.toFixed(3)}.</p></div>`;
+      <table class="data-table"><caption>RMSLE by meter on each model’s eligible holdout hours</caption><thead><tr><th scope="col">Meter</th><th scope="col">LightGBM</th><th scope="col">LSTM</th></tr></thead><tbody>${meterRows}</tbody></table>
+      <p class="performance-note">On all ${fmt.format(data.rows)} LSTM holdout rows, RMSLE was ${data.rmsle.toFixed(3)}, MAE was ${decimal.format(data.mae)}, RMSE was ${decimal.format(data.rmse)}, and R² was ${data.r2.toFixed(3)}.</p>
+      <p class="performance-note">Saved mean cross-validation RMSLE was ${tree.cv.toFixed(3)} for LightGBM and ${data.cv.toFixed(3)} for LSTM.</p></div>`;
     decorate(target);
   } catch(error) { target.innerHTML='<div class="panel empty-mini"></div>'; one('div',target).textContent=error.message; }
 }
@@ -388,8 +419,9 @@ function bind() {
     const meter=Number(item.dataset.visibility);
     if(state.visible.has(meter))state.visible.delete(meter);else state.visible.add(meter);
     pressed(item,state.visible.has(meter));
-    plotly.then(()=>timeline(state.result,state.visible,dateTime,document.documentElement.dataset.theme==='dark')).catch(error=>notice(error.message));
+    renderTimeline().catch(error=>notice(error.message));
   });
+  $('show-actual').addEventListener('change',()=>renderTimeline().catch(error=>notice(error.message)));
   $('fullscreen').addEventListener('click',async()=>{
     try { if(document.fullscreenElement) await document.exitFullscreen(); else await $('trend-panel').requestFullscreen(); }
     catch { notice('Fullscreen is unavailable in this browser.'); }
@@ -475,7 +507,8 @@ function reset(generate = false) {
   if(!state.catalog)return;
   state.filter=0; $('meter-filter').value='0';
   $('prediction-model').value='lightgbm';
-  $('start-date').value=state.catalog.start;$('end-date').value=state.catalog.end;
+  [$('start-date').value,$('end-date').value]=periods.both;
+  $('show-actual').checked=false;
   state.resolution='weekly'; setPeriod('both');
   const row=state.catalog.buildings.find(b=>b.id===1232) || state.catalog.buildings[0];
   state.meters=new Set([row.meters[0]]); chooseBuilding(row);
@@ -492,7 +525,7 @@ async function start() {
     $('stat-buildings').textContent=fmt.format(state.catalog.buildings.length);
     $('stat-meters').textContent=fmt.format(Object.keys(state.catalog.meterTypes).length);
     $('stat-sites').textContent=fmt.format(state.catalog.sites);
-    $('meter-filter').innerHTML=`<option value="0">All Buildings (${fmt.format(state.catalog.buildings.length)})</option>${[1,2,3,4].map(n=>`<option value="${n}">${n} ${n===1?'Meter':'Meters'} (${fmt.format(state.catalog.counts[n])})</option>`).join('')}`;
+    $('meter-filter').innerHTML=`<option value="0">All Education Buildings (${fmt.format(state.catalog.buildings.length)})</option>${[1,2,3,4].map(n=>`<option value="${n}">${n} ${n===1?'Meter':'Meters'} (${fmt.format(state.catalog.counts[n])})</option>`).join('')}`;
     $('meter-filter').disabled=false;$('browse').disabled=false;
     reset(true);
     showPerformance();

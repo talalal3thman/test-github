@@ -134,30 +134,70 @@ function config(timeline = false) {
     modeBarButtonsToRemove:['toImage','select2d','lasso2d'], doubleClick:'reset'};
 }
 
-export function timeline(data, visible, dateTime, dark) {
+function historicalRegions(data, dark) {
+  const boundary = data.holdoutStart;
+  if (!boundary) return [];
+  const extent = {xref:'x',yref:'paper',y0:0,y1:1};
+  const shade = {type:'rect',...extent,layer:'below',line:{width:0}};
+  const end = `${data.end}T23:59:59`;
+  const shapes = [];
+  if (data.start < boundary) {
+    shapes.push({...shade,x0:data.start,x1:data.end < boundary ? end : boundary,
+      fillcolor:dark?'rgba(158,180,207,.09)':'rgba(97,116,151,.07)'});
+  }
+  if (data.end >= boundary) {
+    shapes.push({...shade,x0:data.start < boundary ? boundary : data.start,x1:end,
+      fillcolor:dark?'rgba(96,210,162,.12)':'rgba(15,126,93,.10)'});
+  }
+  if (data.start < boundary && data.end >= boundary) {
+    shapes.push({type:'line',...extent,x0:boundary,x1:boundary,line:{color:dark?'#aac7bc':'#58786c',width:1.5,dash:'dash'}});
+  }
+  return shapes;
+}
+
+export function timeline(data, visible, dateTime, dark, showActual) {
   const dom = document.getElementById('trend-chart');
   const series = data.meters.filter(m => visible.has(m.id));
   const isMulti = series.length > 1;
+  const firstActual = showActual && data.actualAvailable ? series.findIndex(m=>m.actualTrend) : -1;
+  const overlay = firstActual >= 0;
+  const actualColor = dark ? '#f1f4f8' : '#303b4d';
+  const hourly = data.resolution==='hourly';
+  const dates = hourly ? '%{customdata[0]}' : '%{customdata[0]} – %{customdata[1]}';
   dom.style.height = isMulti ? `${Math.max(420, series.length * 175 + 40)}px` : '';
-  const {layout,axis} = baseLayout({l:58,r:18,t:isMulti ? 26 : 14,b:38});
+  const {layout,axis} = baseLayout({l:58,r:18,t:overlay ? 40 : isMulti ? 26 : 14,b:38});
   layout.dragmode = 'zoom';
   layout.hovermode = 'x';
   layout.hoverdistance = -1;
+  if (data.holdoutStart && series.length) layout.shapes = historicalRegions(data,dark);
   layout.uirevision = `${data.building.id}-${data.model}-${data.start}-${data.end}-${data.resolution}-${series.map(m=>m.id).join()}`;
   if (isMulti) layout.grid = {rows:series.length,columns:1,pattern:'independent',roworder:'top to bottom',ygap:.20};
-  const traces = series.map((metric,index) => {
+  if (overlay) {
+    layout.showlegend = true;
+    layout.legend = {orientation:'h',x:0,y:1,yanchor:'bottom',itemclick:false,itemdoubleclick:false};
+  }
+  const traces = series.flatMap((metric,index) => {
     const color = themeColor(meters[metric.id],dark);
     const key = index ? String(index + 1) : '';
     layout[`xaxis${key}`] = {...axis,type:'date',showgrid:false,matches:index ? 'x' : undefined,showticklabels:index === series.length-1};
     const yTitle = isMulti ? `${metric.label} (${shortUnit(metric.unit)})` : shortUnit(metric.unit);
     layout[`yaxis${key}`] = {...axis,title:{text:yTitle,font:{size:10}},rangemode:'tozero',tickformat:'~s'};
-    return {type:'scatter',mode:metric.trend.values.filter(v=>v!==null).length===1?'lines+markers':'lines',
-      name:metric.label,x:metric.trend.starts,y:metric.trend.values, xaxis:`x${key}`,yaxis:`y${key}`,
-      customdata:metric.trend.starts.map((start,i) => [dateTime(start,data.resolution==='hourly'),dateTime(metric.trend.ends[i],data.resolution==='hourly'),metric.trend.hours[i]]),
-      hovertemplate:hover(data.resolution==='hourly'?'%{customdata[0]}':'%{customdata[0]} – %{customdata[1]}<br>%{customdata[2]} predicted hours',metric.unit),
-      line:{color,width:2},marker:{color,size:6},fill:'tozeroy',fillcolor:faded(color),connectgaps:false};
+    const labels = metric.trend.starts.map((start,i)=>[dateTime(start,hourly),dateTime(metric.trend.ends[i],hourly)]);
+    const trace = {type:'scatter',x:metric.trend.starts,xaxis:`x${key}`,yaxis:`y${key}`,connectgaps:false};
+    const prediction = {...trace,mode:metric.trend.values.filter(v=>v!==null).length===1?'lines+markers':'lines',
+      name:overlay?'Predicted meter reading':metric.label,showlegend:index===0,y:metric.trend.values,
+      customdata:labels.map((label,i)=>[...label,metric.trend.hours[i]]),
+      hovertemplate:hover(dates+(hourly?'':'<br>%{customdata[2]} predicted hours'),metric.unit),
+      line:{color,width:2},marker:{color,size:6},fill:'tozeroy',fillcolor:faded(color)};
+    const actual = metric.actualTrend;
+    if (!overlay || !actual) return [prediction];
+    return [prediction,{...trace,mode:actual.values.filter(v=>v!==null).length===1?'lines+markers':'lines',
+      name:'Actual meter reading',showlegend:index===firstActual,y:actual.values,
+      customdata:labels.map((label,i)=>[...label,actual.hours[i]]),
+      hovertemplate:hover(dates+(hourly?'':'<br>%{customdata[2]} recorded hours'),metric.unit),
+      line:{color:actualColor,width:2,dash:'dash'},marker:{color:actualColor,size:6}}];
   });
-  if (!traces.length || !series.some(m=>m.count)) layout.annotations = [{xref:'paper',yref:'paper',x:.5,y:.55,text:traces.length?'No predictions for these dates':'Select a meter in the chart legend',showarrow:false}];
+  if (!overlay && !series.some(m=>m.count)) layout.annotations = [{xref:'paper',yref:'paper',x:.5,y:.55,text:traces.length?'No predictions for these dates':'Select a meter in the chart legend',showarrow:false}];
   return window.Plotly.react(dom,traces,layout,config(true));
 }
 
@@ -170,7 +210,8 @@ export function patterns(metric, data, dark) {
   const legend = {orientation:'h',x:0,y:1.17,font:{size:10}};
   const empty = {xref:'paper',yref:'paper',x:.5,y:.55,text:'No predicted readings in this selection',showarrow:false};
   const bars = Object.keys(metric.months).filter(year=>metric.months[year].some(v=>v!==null));
-  const monthly = window.Plotly.react('monthly-chart',bars.map(year=>({type:'bar',name:year,x:months,y:metric.months[year],marker:{color:year==='2017'?(dark?'#537e70':'#9ccdb9'):color},hovertemplate:hover(`%{x} ${year}`,metric.unit)})),
+  const yearColors = {2016:comparison,2017:dark?'#537e70':'#9ccdb9',2018:color};
+  const monthly = window.Plotly.react('monthly-chart',bars.map(year=>({type:'bar',name:year,x:months,y:metric.months[year],marker:{color:yearColors[year]},hovertemplate:hover(`%{x} ${year}`,metric.unit)})),
     {...layout,margin:{...layout.margin,t:31},barmode:'group',showlegend:true,legend,xaxis:{...axis,type:'category',categoryorder:'array',categoryarray:months,showgrid:false},yaxis:unitsAxis,annotations:bars.length?[]:[empty]},config());
   const heat = window.Plotly.react('heat-chart',metric.count?[{type:'heatmap',x:hours,y:weekdays,z:metric.heatmap,zmin:0,colorscale:[[0,dark?'#23382f':'#eaf7ef'],[.5,dark?'#357b60':'#8bd8ac'],[1,dark?'#8ce5b3':'#087a53']],xgap:2,ygap:2,hoverongaps:false,
     colorbar:{thickness:8,len:.87,outlinewidth:0,tickfont:{size:9},title:{text:shortUnit(metric.unit),side:'top',font:{size:9}}},

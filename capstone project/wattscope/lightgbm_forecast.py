@@ -10,7 +10,8 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from engine import DATA_DIR, FIRST, KEYS, LAST, MODEL_DIR, PROJECT
+from engine import (DATA_DIR, EDUCATION, FIRST, KEYS, LAST, MODEL_DIR, PROJECT,
+                    archived_predictions, meter_readings, training_meter)
 
 TREE_DIR = Path(os.getenv('WATTSCOPE_TREE_DIR', PROJECT / 'tree_results'))
 HISTORY = ['lag_24h', 'lag_72h', 'lag_168h', 'rolling_mean_24h', 'rolling_std_24h', 'rolling_mean_168h']
@@ -53,9 +54,8 @@ class LightGBMForecast:
 
     @lru_cache(maxsize=32)
     def meter(self, building, meter):
-        filters = [('building_id', '=', building), ('meter', '=', meter)]
-        recorded = pd.read_parquet(DATA_DIR / 'train_merged.parquet', columns=['timestamp', 'meter_reading'], filters=filters)
-        readings = recorded.set_index('timestamp').meter_reading.sort_index().dropna()
+        filters = [('building_id', '=', building), ('meter', '=', meter), ('primary_use', '=', EDUCATION)]
+        readings = meter_readings(building, meter)
         seed_hours = pd.date_range(end=FIRST - pd.Timedelta(hours=1), periods=WEEK, freq='h')
         seed, filled = historical_seed(readings, seed_hours)
         if not np.isfinite(seed).all():
@@ -98,6 +98,34 @@ class LightGBMForecast:
                                                index=forecast.timestamps[first:stop], name='prediction')
                 seed_filled[meter] = forecast.seed_filled
         return predictions, seed_filled
+
+    @lru_cache(maxsize=32)
+    def meter_predictions_2016(self, building, meter):
+        frame = training_meter(building, meter, [*self.base_features, 'meter_reading']).set_index('timestamp')
+        if frame.empty:
+            return pd.Series(index=frame.index, dtype='float64', name='prediction')
+        observed = frame.meter_reading.asfreq('h')
+        past = observed.shift(1)
+        history = pd.DataFrame({
+            'lag_24h': observed.shift(24), 'lag_72h': observed.shift(72), 'lag_168h': observed.shift(168),
+            'rolling_mean_24h': past.rolling(24).mean(), 'rolling_std_24h': past.rolling(24).std(),
+            'rolling_mean_168h': past.rolling(168).mean(),
+        }).reindex(frame.index).astype('float32')
+        eligible = frame.join(history).dropna(subset=['meter_reading', *self.info['required_history']])
+        archive = archived_predictions(TREE_DIR / 'tree_model_holdout_predictions.parquet', 'lightgbm_prediction', building, meter, eligible.index)
+        remaining = eligible.loc[~eligible.index.isin(archive.index), self.features]
+        if remaining.empty:
+            return archive
+        logs = self.booster.predict(remaining, num_threads=1)
+        values = np.expm1(np.maximum(logs, 0.0))
+        if not np.isfinite(values).all():
+            raise ValueError('LightGBM returned an invalid prediction.')
+        generated = pd.Series(values, index=remaining.index, name='prediction')
+        return pd.concat([generated, archive]).sort_index()
+
+    def predict_2016(self, building, meters, start, end):
+        with self.lock:
+            return {meter: self.meter_predictions_2016(building, meter).loc[start:end] for meter in meters}
 
     @lru_cache(maxsize=1)
     def performance(self):

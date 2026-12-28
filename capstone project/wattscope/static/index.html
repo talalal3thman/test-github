@@ -39,8 +39,8 @@
     <main class="content" id="overview">
       <section class="hero" aria-labelledby="hero-title">
         <canvas id="blueprint" aria-hidden="true"></canvas>
-        <div class="hero-copy"><div class="kicker"><i data-icon="activity"></i> ENERGY ANALYTICS</div><h1 id="hero-title">Building energy<br>predictions</h1><p>Explore how education buildings use energy across the 2017–2018 test period.</p></div>
-        <div class="hero-stat" aria-label="Dataset coverage"><div><span id="stat-buildings">—</span><small>Buildings</small></div><div><span id="stat-meters">—</span><small>Meter types</small></div><div><span id="stat-sites">—</span><small>Sites</small></div></div>
+        <div class="hero-copy"><div class="kicker"><i data-icon="activity"></i> ENERGY ANALYTICS</div><h1 id="hero-title">Building energy<br>predictions</h1><p>Explore energy use in education buildings from 2016 to 2018.</p></div>
+        <div class="hero-stat" aria-label="Dataset coverage"><div><span id="stat-buildings">—</span><small>Education buildings</small></div><div><span id="stat-meters">—</span><small>Meter types</small></div><div><span id="stat-sites">—</span><small>Sites</small></div></div>
       </section>
 
       <section id="explorer" class="explorer" aria-labelledby="explorer-title">
@@ -60,9 +60,9 @@
               <div class="model-field"><label for="prediction-model">Prediction model <button type="button" class="info" data-info="predictionModel"></button></label><div class="select-field"><select id="prediction-model"><option value="lightgbm">LightGBM</option><option value="lstm">LSTM</option></select><i data-icon="chevron"></i></div></div>
             </div>
             <div class="period-row"><div><div class="field-label" id="period-label">Prediction period <button type="button" class="info" data-info="period"></button></div>
-              <div class="segmented" id="period-options" role="group" aria-labelledby="period-label"><button type="button" data-period="2017">2017</button><button type="button" data-period="2018">2018</button><button type="button" data-period="both" aria-pressed="true">Both years</button><button type="button" data-period="custom"><i data-icon="calendar"></i>Custom</button></div>
+              <div class="segmented" id="period-options" role="group" aria-labelledby="period-label"><button type="button" data-period="2016">2016</button><button type="button" data-period="2017">2017</button><button type="button" data-period="2018">2018</button><button type="button" data-period="both" aria-pressed="true">2017–2018</button><button type="button" data-period="custom"><i data-icon="calendar"></i>Custom</button></div>
             </div><button class="btn primary" type="submit" id="generate" disabled><i data-icon="zap"></i><span>Generate Predictions</span></button></div>
-            <div class="date-pair" id="custom-dates" hidden><div><label for="start-date">Start date</label><input type="date" id="start-date" min="2017-01-01" max="2018-12-31"></div><div><label for="end-date">End date</label><input type="date" id="end-date" min="2017-01-01" max="2018-12-31"></div></div>
+            <div class="date-pair" id="custom-dates" hidden><div><label for="start-date">Start date</label><input type="date" id="start-date" min="2016-01-01" max="2018-12-31"></div><div><label for="end-date">End date</label><input type="date" id="end-date" min="2016-01-01" max="2018-12-31"></div></div>
             <p id="form-message" class="error-line" aria-live="polite" hidden></p>
           </form>
           <aside class="panel profile" id="profile" aria-label="Selected building profile"><div class="empty-mini">Loading building information…</div></aside>
@@ -77,13 +77,14 @@
           <div id="metrics" class="metric-grid"></div>
           <article class="panel chart-panel" id="trend-panel">
             <div class="chart-head"><div><h3>Consumption over time <button class="info" data-info="trend"></button></h3><p id="chart-description"></p></div><div class="chart-actions"><div class="segmented resolution" id="resolution" aria-label="Time resolution" role="group"><button data-resolution="hourly">Hourly</button><button data-resolution="daily">Daily</button><button data-resolution="weekly" aria-pressed="true">Weekly</button><button data-resolution="monthly">Monthly</button></div><button class="icon-btn" id="fullscreen" title="Fullscreen chart" aria-label="Fullscreen chart"><i data-icon="expand"></i></button><button class="icon-btn" data-chart-download="trend-chart" title="Download timeline PNG" aria-label="Download timeline PNG"><i data-icon="download"></i></button></div></div>
-            <div class="chart-key" id="trend-legend" aria-label="Meter visibility"></div>
-            <div class="plot trend" id="trend-chart" aria-label="Predicted consumption over time chart"></div>
+            <div class="chart-key"><div id="trend-legend" role="group" aria-label="Meter visibility"></div><label class="actual-option" id="actual-option" hidden><input id="show-actual" type="checkbox"> Show actual meter readings</label></div>
+            <div class="plot trend" id="trend-chart" aria-label="Consumption over time chart"></div>
             <div class="chart-foot"><i data-icon="info"></i><span id="prediction-note">Measured readings are unavailable for 2017–2018.</span></div>
           </article>
+          <div class="panel historical-errors" id="historical-errors" hidden></div>
           <div class="section-head secondary-head"><div><h2>Consumption patterns</h2><p id="pattern-context"></p></div></div>
           <div class="subchart-grid" id="pattern-charts">
-            <article class="panel chart-panel"><div class="chart-head"><div><h3>Monthly comparison <button class="info" data-info="monthly"></button></h3><p>2017 and 2018 totals in the selected period</p></div><button class="icon-btn" data-chart-download="monthly-chart" aria-label="Download monthly chart PNG"><i data-icon="download"></i></button></div><div id="monthly-chart" class="plot small" aria-label="Monthly grouped bar chart"></div></article>
+            <article class="panel chart-panel"><div class="chart-head"><div><h3>Monthly comparison <button class="info" data-info="monthly"></button></h3><p id="monthly-context">2017 and 2018 totals in the selected period</p></div><button class="icon-btn" data-chart-download="monthly-chart" aria-label="Download monthly chart PNG"><i data-icon="download"></i></button></div><div id="monthly-chart" class="plot small" aria-label="Monthly grouped bar chart"></div></article>
             <article class="panel chart-panel"><div class="chart-head"><div><h3>Weekly heatmap <button class="info" data-info="heatmap"></button></h3><p>Average use by weekday and hour</p></div><button class="icon-btn" data-chart-download="heat-chart" aria-label="Download heatmap PNG"><i data-icon="download"></i></button></div><div id="heat-chart" class="plot small" aria-label="Hour and day heatmap"></div></article>
             <article class="panel chart-panel"><div class="chart-head"><div><h3>Typical daily profile <button class="info" data-info="dailyProfile"></button></h3><p>Average weekday and weekend use by hour</p></div><button class="icon-btn" data-chart-download="profile-chart" aria-label="Download daily profile PNG"><i data-icon="download"></i></button></div><div id="profile-chart" class="plot small" aria-label="Typical daily profile chart"></div></article>
             <article class="panel chart-panel" id="breakdown-panel" hidden><div class="chart-head"><div><h3>Meter totals <button class="info" data-info="units"></button></h3><p>Consumption shown separately for each selected meter</p></div><button class="icon-btn" data-chart-download="breakdown-chart" aria-label="Download meter totals PNG"><i data-icon="download"></i></button></div><div id="breakdown-chart" class="plot small" aria-label="Meter totals on separate scales"></div></article>
@@ -100,7 +101,7 @@
           <article class="panel about-card"><div class="tile-icon"><i data-icon="database"></i></div><h3>Dataset and limitations <button class="info" data-info="units"></button></h3><p>The dashboard covers the Education subset of the ASHRAE test panel. The model was fitted on January–October 2016 readings. The test period supplies concurrent weather, so the results describe historical conditions.</p><p>Electricity is reported in kWh, with Site 0 electricity in kBTU. Thermal services use source kWh-equivalent units. Meter totals are shown independently. The test file supplies inputs for buildings in its own catalog.</p></article>
         </div>
       </section>
-      <footer class="footer"><a class="brand" href="#overview"><img src="/static/logo.svg" alt="" width="25" height="25"><span>WattScope</span></a><span>ASHRAE Education capstone · 2017–2018</span></footer>
+      <footer class="footer"><a class="brand" href="#overview"><img src="/static/logo.svg" alt="" width="25" height="25"><span>WattScope</span></a><span>ASHRAE Education capstone · 2016–2018</span></footer>
     </main>
   </div>
   <dialog id="building-dialog" class="building-dialog" aria-labelledby="browse-title"><div class="dialog-head"><div><h2 id="browse-title">Browse buildings</h2><p id="browse-count"></p></div><button class="icon-btn" id="browse-close" aria-label="Close building catalog"><i data-icon="close"></i></button></div><div class="search-input"><i data-icon="search"></i><input id="browse-query" type="search" placeholder="Search by Building ID" aria-label="Filter buildings by ID"></div><div id="browse-list" class="browse-list"></div></dialog>

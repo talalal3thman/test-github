@@ -2,12 +2,15 @@
 import numpy as np
 import pandas as pd
 
-from engine import METERS, meter_unit
+from engine import FIRST, HOLDOUT_START, METERS, meter_unit
 
 FREQUENCIES = {'hourly': 'h', 'daily': 'D', 'weekly': 'W-SUN', 'monthly': 'M'}
 MODEL_NAMES = {'lstm': 'LSTM', 'lightgbm': 'LightGBM'}
 RECURSIVE_NOTE = 'LightGBM starts from recorded 2016 meter history and feeds its earlier predictions into later hours.'
 SEED_NOTE = 'Missing seed readings use 2016 medians for the same meter, matched by hour of the week when available.'
+HISTORICAL_NOTE = 'January–October 2016 predictions are in-sample training results.'
+HOLDOUT_NOTE = 'November–December 2016 predictions are from the out-of-sample holdout.'
+OBSERVED_HISTORY_NOTE = 'For 2016, LightGBM uses earlier measured readings as inputs.'
 LIMITATIONS = (
     'Actual meter readings are unavailable for the 2017–2018 test data.',
     'Estimates use weather from the target hour and describe the historical test period.',
@@ -20,6 +23,12 @@ def numeric(value):
 
 
 def bucket_series(series, start, end, resolution):
+    if start < HOLDOUT_START <= end < FIRST:
+        last_training_hour = HOLDOUT_START - pd.Timedelta(hours=1)
+        return pd.concat([
+            bucket_series(series.loc[:last_training_hour], start, last_training_hour, resolution),
+            bucket_series(series.loc[HOLDOUT_START:], HOLDOUT_START, end, resolution),
+        ], ignore_index=True)
     frequency = FREQUENCIES[resolution]
     periods = pd.period_range(start, end, freq=frequency)
     by_period = series.groupby(series.index.to_period(frequency))
@@ -41,6 +50,33 @@ def observation(change, subject, first, second):
         return f'Predicted {subject} consumption was about the same {first} and {second}.'
     direction = 'higher' if change > 0 else 'lower'
     return f'Predicted {subject} consumption was {abs(change):.1f}% {direction} {first} than {second}.'
+
+
+def error_metrics(actual, predicted):
+    if actual.empty:
+        return {'hours': 0, 'rmsle': None, 'mae': None, 'rmse': None}
+    observed = actual.to_numpy(dtype='float64')
+    estimated = predicted.to_numpy(dtype='float64')
+    residual = estimated - observed
+    log_residual = np.log1p(estimated) - np.log1p(observed)
+    return {'hours': len(actual), 'rmsle': float(np.sqrt(np.mean(np.square(log_residual)))),
+            'mae': float(np.mean(np.abs(residual))), 'rmse': float(np.sqrt(np.mean(np.square(residual))))}
+
+
+def historical_comparison(actual, predicted, start, end, resolution):
+    hours = predicted.index.intersection(actual.index)
+    actual_paired = actual.loc[hours]
+    predicted_paired = predicted.loc[hours]
+    training = hours < HOLDOUT_START
+    errors = {
+        'training': error_metrics(actual_paired[training], predicted_paired[training]),
+        'holdout': error_metrics(actual_paired[~training], predicted_paired[~training]),
+    }
+    available = bucket_series(actual, start, end, resolution)
+    paired = bucket_series(actual_paired, start, end, resolution)
+    # Compare the same recorded hours in a bucket whenever a prediction is available.
+    trend = paired.where(paired.hours > 0, available, axis=0)
+    return {'values': [numeric(value) for value in trend.prediction], 'hours': trend.hours.tolist()}, errors
 
 
 def summarize_meter(series, building, meter, start, end, resolution):
@@ -82,19 +118,36 @@ def summarize_meter(series, building, meter, start, end, resolution):
             'ends': trend.end.dt.strftime('%Y-%m-%dT%H:%M').tolist(),
             'values': [numeric(v) for v in trend.prediction], 'hours': trend.hours.tolist(),
         },
-        'months': {str(y): [numeric(month.get((y, m))) for m in range(1, 13)] for y in (2017, 2018)},
+        'months': {str(y): [numeric(month.get((y, m))) for m in range(1, 13)] for y in range(min(start.year, 2017), 2019)},
         'heatmap': [[numeric(heat.get((d, h))) for h in range(24)] for d in range(7)],
         'profile': {name: [numeric(day_parts.get((flag, h))) for h in range(24)] for name, flag in [('weekday', False), ('weekend', True)]},
         'insights': insights,
     }
 
 
-def report(building, predictions, start, end, resolution, model, seed_filled):
+def report(building, predictions, start, end, resolution, model, seed_filled, actuals=None):
     summaries = [summarize_meter(series, building, meter, start, end, resolution) for meter, series in predictions.items()]
     limitations = list(LIMITATIONS)
+    if end < FIRST:
+        limitations = ['Estimates use weather from the target hour.', LIMITATIONS[2]]
+    if start < FIRST:
+        if start < HOLDOUT_START:
+            limitations.append(HISTORICAL_NOTE)
+        if end >= HOLDOUT_START:
+            limitations.append(HOLDOUT_NOTE)
+        if model == 'lightgbm':
+            limitations.append(OBSERVED_HISTORY_NOTE)
+    actual_available = False
     for meter in summaries:
         meter['seedFilledHours'] = seed_filled.get(meter['id'], 0)
-    if model == 'lightgbm':
+        actual = actuals.get(meter['id']) if actuals else None
+        if actual is not None:
+            series = predictions[meter['id']]
+            actual_trend, meter['historicalErrors'] = historical_comparison(actual, series, start, end, resolution)
+            if not actual.empty:
+                meter['actualTrend'] = actual_trend
+                actual_available = True
+    if model == 'lightgbm' and end >= FIRST:
         limitations.append(RECURSIVE_NOTE)
         filled = sum(seed_filled.values())
         if filled:
@@ -102,6 +155,7 @@ def report(building, predictions, start, end, resolution, model, seed_filled):
     return {
         'building': building, 'start': start.date().isoformat(), 'end': end.date().isoformat(),
         'resolution': resolution, 'model': model, 'modelLabel': MODEL_NAMES[model],
-        'actualAvailable': False, 'limitations': limitations, 'meters': summaries,
+        'actualAvailable': actual_available, 'holdoutStart': HOLDOUT_START.date().isoformat() if end < FIRST else None,
+        'limitations': limitations, 'meters': summaries,
     }
 
